@@ -160,6 +160,17 @@ class GoogleDrMapActivity:Activity() {
     private var offRouteSinceMs=0L
     private var lastRerouteAt=0L
     private var reroutePending=false
+    private val trafficPrefs by lazy { NavigatorPrefs(applicationContext) }
+    private lateinit var trafficOfferButton:Button
+    private var trafficCheckPending=false
+    private var trafficLastCheck=0L
+    private var trafficEpoch=0
+    private var mapForeground=false
+    private var trafficEta:TrafficRoutingPolicy.Eta?=null
+    private data class TrafficOffer(val route:RoutingEngine.Route,
+        val current:RoutingEngine.Route,val origin:RoutingEngine.Point,
+        val created:Long,val saving:Int,val approximate:Boolean)
+    private var trafficOffer:TrafficOffer?=null
     private var latestDisplayed:State.NavFix?=null
     private var latestSpeedKmh:Double?=null
     private var displayHeading:Double?=null
@@ -334,11 +345,18 @@ class GoogleDrMapActivity:Activity() {
                 addView(maneuverDistance)
             },LinearLayout.LayoutParams(0,-2,1f))
         }
+        trafficOfferButton=button("Быстрее",blue,lightText){acceptTrafficOffer()}.apply {
+            visibility=View.GONE
+            textSize=14f
+        }
         val top=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             addView(searchBar,LinearLayout.LayoutParams(-1,dp(58)))
             addView(maneuverCard,LinearLayout.LayoutParams(-1,-2).apply {
                 topMargin=dp(10)
+            })
+            addView(trafficOfferButton,LinearLayout.LayoutParams(-1,-2).apply {
+                topMargin=dp(6)
             })
         }
         val topParams=FrameLayout.LayoutParams(
@@ -586,6 +604,7 @@ class GoogleDrMapActivity:Activity() {
         mapView.getMapAsync { google ->
             map=google
             google.mapType=GoogleMap.MAP_TYPE_NORMAL
+            google.isTrafficEnabled=BuildConfig.FYT7870_HEAD_UNIT && trafficPrefs.trafficEnabled
             // This is an actual geometry layer toggle, not merely a tilt setting.
             google.isBuildingsEnabled=buildings3dEnabled
             google.uiSettings.isTiltGesturesEnabled=true
@@ -1236,7 +1255,9 @@ class GoogleDrMapActivity:Activity() {
         val request=++routeRequestId
         fetching=true
         routeButton.isEnabled=false
-        status.text="Google рассчитывает варианты маршрута..."
+        status.text=if(trafficPrefs.trafficEnabled)
+            "Google рассчитывает маршрут с учётом пробок..."
+            else "Google рассчитывает варианты маршрута..."
         client.requestAlternatives(start,to){result->
             if(isFinishing || isDestroyed || request!=routeRequestId)
                 return@requestAlternatives
@@ -1244,11 +1265,11 @@ class GoogleDrMapActivity:Activity() {
             routeButton.isEnabled=true
             result.fold(onSuccess={routes->
                 if(routes.isEmpty()){showError("Google не вернул маршрутов");return@fold}
-                candidates=routes
+                candidates=routes.sortedBy{it.seconds.takeIf{sec->sec>0}?:Int.MAX_VALUE}
                 chosen=0
                 drawRoutes()
                 showRouteOptions()
-                orientRoutePreview(routes[0])
+                orientRoutePreview(candidates[0])
                 updateButtons()
                 status.text="Выбери маршрут · "+routes.size+" вариант(ов)"
                 saveRouteSession(false)
@@ -1306,9 +1327,10 @@ class GoogleDrMapActivity:Activity() {
         for((idx,r) in candidates.withIndex()){
             val selected=idx==chosen
             val minutes=(r.seconds/60).coerceAtLeast(1)
-            val title=(if(idx==0)"Основной" else "Вариант "+(idx+1))+
+            val delay=r.staticSeconds?.let{((r.seconds-it)/60).coerceAtLeast(0)}?:0
+            val title=(if(idx==0)"Быстрый" else "Вариант "+(idx+1))+
                 " · "+String.format(Locale.getDefault(),"%.1f км",r.lengthKm)+
-                " · "+minutes+" мин"
+                " · "+minutes+" мин"+(if(r.trafficAware && delay>0)" (+$delay)" else "")
             val chip=button(title,if(selected)blue else glassButton,
                 lightText){chooseRoute(idx)}
             val params=LinearLayout.LayoutParams(-2,dp(45)).apply{
@@ -1543,6 +1565,7 @@ class GoogleDrMapActivity:Activity() {
     private fun startGuidance(){
         val route=candidates.getOrNull(chosen)?:run{showError("Сначала выбери маршрут");return}
         active=true
+        resetTrafficState()
         pickingOrigin=false
         pickingDestination=false
         arrivalSinceMs=0L
@@ -1580,6 +1603,7 @@ class GoogleDrMapActivity:Activity() {
     private fun stopGuidance(){
         // "Завершить" must cancel the entire plan, not simply pause guidance.
         active=false
+        resetTrafficState()
         arrivalSinceMs=0L
         tracker.reset()
         State.activeRouting=false
@@ -1935,15 +1959,19 @@ class GoogleDrMapActivity:Activity() {
         tripRow.visibility=View.VISIBLE
         val left=progress.remainingMeters.coerceAtLeast(0.0)
         remainingValue.text=formatDistance(left)
-        val minutes=(progress.secondsRemaining/60).coerceAtLeast(0)
+        val secondsLeft=trafficEta?.takeIf{
+            route.trafficAware && trafficPrefs.trafficEnabled && now-it.updatedMs in 0L..900_000L
+        }?.remaining(tracker.remainingMeters)?:progress.secondsRemaining
+        val minutes=(secondsLeft/60).coerceAtLeast(0)
         etaValue.text=SimpleDateFormat("HH:mm",Locale.getDefault())
-            .format(Date(System.currentTimeMillis()+progress.secondsRemaining.toLong()*1000L))
+            .format(Date(System.currentTimeMillis()+secondsLeft.toLong()*1000L))
         speedValue.text=speedKmh?.roundToInt()?.toString()?:"—"
         val receiver=if(gpsTrusted && BuildConfig.FYT7870_HEAD_UNIT)
             (if(State.fytGpsActiveSource.contains("GM906BT"))"GM906BT"
                 else "Внутренний GPS")
             else if(gpsTrusted)"GPS" else "Расчётная позиция OBD/DR"
-        status.text=receiver+" · "+minutes+" мин до прибытия"
+        status.text=receiver+" · "+minutes+" мин до прибытия"+
+            (if(route.trafficAware && trafficPrefs.trafficEnabled)" · с пробками" else "")
         val next=progress.nextTurn
         maneuverCard.visibility=View.VISIBLE
         if(next!=null){
@@ -2008,6 +2036,103 @@ class GoogleDrMapActivity:Activity() {
         cameraDesired=camera
     }
 
+    private fun clearTrafficOffer(){
+        trafficOffer=null
+        if(::trafficOfferButton.isInitialized)trafficOfferButton.visibility=View.GONE
+    }
+    private fun resetTrafficState(){
+        trafficEpoch++
+        trafficCheckPending=false
+        trafficLastCheck=SystemClock.elapsedRealtime()
+        trafficEta=null
+        clearTrafficOffer()
+    }
+    private fun offerStillUsable(offer:TrafficOffer,fix:State.NavFix?,now:Long):Boolean =
+        mapForeground && active && trafficPrefs.trafficEnabled && !State.dr &&
+            freshTrustedGps() && fix!=null && fix.source=="GPS" &&
+            fix.accuracy<=30f && now-fix.elapsedMs in 0L..2500L &&
+            now-offer.created in 0L..TrafficRoutingPolicy.OFFER_MAX_MS &&
+            candidates.getOrNull(chosen)===offer.current &&
+            RoutingEngine.meters(offer.origin,RoutingEngine.Point(fix.lat,fix.lon))<=80.0
+
+    private fun acceptTrafficOffer(){
+        val offer=trafficOffer?:return
+        val fix=State.navFix
+        if(!offerStillUsable(offer,fix,SystemClock.elapsedRealtime())){
+            clearTrafficOffer()
+            return
+        }
+        resetTrafficState()
+        candidates=listOf(offer.route)
+        chosen=0
+        tracker.bind(offer.route,fix)
+        State.gpsFilterRoutePoints=offer.route.points
+        State.currentGoogleRoute=offer.route
+        val first=offer.route.points.first()
+        val bearing=routeBearing(first,offer.route.points[1])
+        State.routeDrSeed=State.NavFix(first.lat,first.lon,bearing,90f,
+            "Старт нового маршрута",SystemClock.elapsedRealtime())
+        announcedKey=""
+        offRouteSinceMs=0L
+        arrivalSinceMs=0L
+        drawRoutes()
+        saveRouteSession(true)
+        Toast.makeText(this,"Выбран более быстрый маршрут",Toast.LENGTH_SHORT).show()
+    }
+
+    private fun checkTraffic(route:RoutingEngine.Route,raw:State.NavFix?,
+                             trustedGps:Boolean,now:Long){
+        trafficOffer?.let{if(!offerStillUsable(it,raw,now))clearTrafficOffer()}
+        if(!BuildConfig.FYT7870_HEAD_UNIT || !mapForeground || !active ||
+            !trafficPrefs.trafficEnabled || !trustedGps || raw==null ||
+            raw.accuracy>30f || State.dr || trafficCheckPending || reroutePending ||
+            tracker.remainingMeters<500.0)return
+        if(trafficLastCheck==0L){trafficLastCheck=now;return}
+        if(now-trafficLastCheck<TrafficRoutingPolicy.CHECK_INTERVAL_MS)return
+        val local=tracker.match(raw)
+        if(local==null || local.lateralMeters>35.0)return
+        val to=destination?:return
+        val origin=RoutingEngine.Point(raw.lat,raw.lon)
+        val remaining=RouteDisplayGeometry.remaining(route.points,tracker.progressMeters)
+        val meters=tracker.remainingMeters
+        val oldEta=trafficEta?.takeIf{now-it.updatedMs in 0L..900_000L}?.remaining(meters)
+            ?:route.progressAt(tracker.progressMeters).secondsRemaining
+        val epoch=trafficEpoch
+        trafficLastCheck=now
+        trafficCheckPending=true
+        client.requestAlternatives(origin,to,automatic=true){result->
+            if(epoch!=trafficEpoch)return@requestAlternatives
+            trafficCheckPending=false
+            if(isFinishing || isDestroyed || !mapForeground || !active || State.dr ||
+                !trafficPrefs.trafficEnabled || candidates.getOrNull(chosen)!==route ||
+                reroutePending || !freshTrustedGps())return@requestAlternatives
+            val latest=State.navFix?:return@requestAlternatives
+            val at=SystemClock.elapsedRealtime()
+            if(RoutingEngine.meters(origin,RoutingEngine.Point(latest.lat,latest.lon))>80.0)
+                return@requestAlternatives
+            val options=result.getOrNull()?.filter{it.trafficAware && it.seconds>0}
+                ?.sortedBy{it.seconds}?:return@requestAlternatives
+            if(options.isEmpty())return@requestAlternatives
+            val matching=options.filter{TrafficRoutingPolicy.samePath(remaining,it.points)}
+                .minByOrNull{it.seconds}
+            if(matching!=null)trafficEta=TrafficRoutingPolicy.Eta(
+                matching.seconds,meters,at)
+            val best=options.first()
+            if(TrafficRoutingPolicy.samePath(remaining,best.points))return@requestAlternatives
+            // A matching returned path provides a live baseline. If Google
+            // no longer offers the old road, compare with its last estimate.
+            if(matching==null && !route.trafficAware)return@requestAlternatives
+            val saving=TrafficRoutingPolicy.saving(matching?.seconds?:oldEta,best.seconds)
+            if(saving==null)return@requestAlternatives
+            val offer=TrafficOffer(best,route,origin,at,saving,matching==null)
+            if(!offerStillUsable(offer,latest,at))return@requestAlternatives
+            trafficOffer=offer
+            trafficOfferButton.text=(if(offer.approximate)"~" else "")+
+                (saving/60)+" мин быстрее · выбрать маршрут"
+            trafficOfferButton.visibility=View.VISIBLE
+        }
+    }
+
     /** No rerouting from spoofed, network-only or DR-estimated positions. */
     private fun checkOffRoute(route:RoutingEngine.Route,raw:State.NavFix?,
                     trustedGps:Boolean,now:Long) {
@@ -2030,6 +2155,7 @@ class GoogleDrMapActivity:Activity() {
             reroutePending)return
         val to=destination?:return
         lastRerouteAt=now
+        resetTrafficState()
         reroutePending=true
         direction.text="Отклонение от маршрута. Перестраиваю по GPS..."
         val origin=RoutingEngine.Point(raw.lat,raw.lon)
@@ -2038,10 +2164,11 @@ class GoogleDrMapActivity:Activity() {
             if(isFinishing || isDestroyed || !active)return@requestAlternatives
             result.fold(onSuccess={options->
                 if(options.isNotEmpty()){
-                    candidates=options;chosen=0
-                    tracker.bind(options[0],State.navFix)
+                    resetTrafficState()
+                    candidates=options.sortedBy{it.seconds.takeIf{sec->sec>0}?:Int.MAX_VALUE};chosen=0
+                    tracker.bind(candidates[0],State.navFix)
                     saveRouteSession(true)
-                    State.gpsFilterRoutePoints=options[0].points
+                    State.gpsFilterRoutePoints=candidates[0].points
                     drawRoutes()
                     offRouteSinceMs=0L
                     announcedKey=""
@@ -2096,6 +2223,7 @@ class GoogleDrMapActivity:Activity() {
         client.requestAlternatives(RoutingEngine.Point(fix.lat,fix.lon),dest){result->
             if(isFinishing || isDestroyed || !active)return@requestAlternatives
             result.getOrNull()?.firstOrNull()?.let{newRoute->
+                resetTrafficState()
                 candidates=listOf(newRoute)
                 chosen=0
                 tracker.bind(newRoute,State.navFix)
@@ -2276,6 +2404,7 @@ class GoogleDrMapActivity:Activity() {
                 // Accepted GPS evidence can justify rerouting. Never trigger
                 // this from DR, Wi-Fi alone or a spoofed GPS jump.
                 checkOffRoute(route,raw,gnssTrusted,now)
+                checkTraffic(route,raw,gnssTrusted,now)
             }
             latestDisplayed=visible
             updateAccuracyCircle(visible)
@@ -2330,6 +2459,9 @@ class GoogleDrMapActivity:Activity() {
     }
     override fun onResume(){
         super.onResume()
+        mapForeground=true
+        map?.isTrafficEnabled=BuildConfig.FYT7870_HEAD_UNIT && trafficPrefs.trafficEnabled
+        if(!trafficPrefs.trafficEnabled)resetTrafficState()
         if(::mapView.isInitialized){
             mapView.onResume()
             handler.removeCallbacks(refresh);handler.post(refresh)
@@ -2340,6 +2472,8 @@ class GoogleDrMapActivity:Activity() {
         }
     }
     override fun onPause(){
+        mapForeground=false
+        clearTrafficOffer()
         handler.removeCallbacks(refresh)
         cancelCarAnimation()
         startupProbe.stop()

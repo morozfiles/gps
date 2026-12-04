@@ -25,6 +25,8 @@ internal class GoogleRouteClient(private val context: Context) {
     }
     private val background=Executors.newSingleThreadExecutor()
     private val main=Handler(Looper.getMainLooper())
+    private val prefs=NavigatorPrefs(context)
+    private val budget=RouteRequestBudget(context)
     fun request(from:RoutingEngine.Point,to:RoutingEngine.Point,
                 done:(Result<RoutingEngine.Route>)->Unit) {
         background.execute {
@@ -33,25 +35,33 @@ internal class GoogleRouteClient(private val context: Context) {
         }
     }
     fun requestAlternatives(from:RoutingEngine.Point,to:RoutingEngine.Point,
+                automatic:Boolean=false,
                 done:(Result<List<RoutingEngine.Route>>)->Unit) {
         background.execute {
-            val result=runCatching { fetchAll(from,to) }
+            val result=runCatching { fetchAll(from,to,automatic) }
             main.post { done(result) }
         }
     }
     private fun fetch(a:RoutingEngine.Point,b:RoutingEngine.Point):RoutingEngine.Route =
         fetchAll(a,b).first()
 
-    private fun fetchAll(a:RoutingEngine.Point,b:RoutingEngine.Point):List<RoutingEngine.Route> {
+    private fun fetchAll(a:RoutingEngine.Point,b:RoutingEngine.Point,
+                         automatic:Boolean=false):List<RoutingEngine.Route> {
+        if(BuildConfig.FYT7870_HEAD_UNIT)require(budget.reserve(automatic)){
+            "Лимит запросов маршрутов на сегодня или месяц исчерпан"
+        }
+        val traffic=BuildConfig.FYT7870_HEAD_UNIT && prefs.trafficEnabled
         val key=BuildConfig.GOOGLE_ROUTES_KEY
         require(key.isNotBlank()){"Не задан GOOGLE_ROUTES_API_KEY"}
         fun location(p:RoutingEngine.Point)=JSONObject().put("location",
             JSONObject().put("latLng",JSONObject()
                 .put("latitude",p.lat).put("longitude",p.lon)))
         val body=JSONObject().put("origin",location(a)).put("destination",location(b))
-            .put("travelMode","DRIVE").put("routingPreference","TRAFFIC_UNAWARE")
+            .put("travelMode","DRIVE").put("routingPreference",
+                if(traffic)"TRAFFIC_AWARE_OPTIMAL" else "TRAFFIC_UNAWARE")
             .put("computeAlternativeRoutes",true)
             .put("languageCode","ru-RU")
+        if(traffic)body.put("trafficModel","BEST_GUESS")
         val c=URL("https://routes.googleapis.com/directions/v2:computeRoutes")
             .openConnection() as HttpURLConnection
         c.requestMethod="POST";c.connectTimeout=10000;c.readTimeout=20000;c.doOutput=true
@@ -62,7 +72,8 @@ internal class GoogleRouteClient(private val context: Context) {
         c.setRequestProperty("X-Goog-Api-Key",key)
         c.setRequestProperty("X-Goog-FieldMask","routes.distanceMeters,routes.duration,"+
             "routes.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,"+
-            "routes.legs.steps.polyline.encodedPolyline")
+            "routes.legs.steps.polyline.encodedPolyline"+
+            (if(traffic)",routes.staticDuration" else ""))
         return try {
             c.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
             val response=(if(c.responseCode in 200..299)c.inputStream else c.errorStream)
@@ -111,7 +122,9 @@ internal class GoogleRouteClient(private val context: Context) {
             val seconds=r.optString("duration","0s").removeSuffix("s")
                 .toDoubleOrNull()?.roundToInt()?:0
             RoutingEngine.Route(points,turns,
-                r.getDouble("distanceMeters")/1000.0,seconds,b)
+                r.getDouble("distanceMeters")/1000.0,seconds,b,traffic,
+                r.optString("staticDuration","").removeSuffix("s")
+                    .toDoubleOrNull()?.roundToInt()?.takeIf{it>0})
             }
         } finally {c.disconnect()}
     }

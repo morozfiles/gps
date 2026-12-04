@@ -26,7 +26,8 @@ open class RoutingEngine {
     )
     class Route(
         val points:List<Point>,val maneuvers:List<Turn>,
-        val lengthKm:Double,val seconds:Int,val destination:Point
+        val lengthKm:Double,val seconds:Int,val destination:Point,
+        val trafficAware:Boolean=false,val staticSeconds:Int?=null
     ) {
         private val suffix=DoubleArray(points.size)
         init {

@@ -892,6 +892,21 @@ class MainActivity : Activity() {
                 .setPositiveButton("Понятно",null).show()
         }
 
+        section("КАРТА И МАРШРУТ")
+        val trafficPrefs=NavigatorPrefs(this)
+        item("Пробки и учёт трафика · "+(if(trafficPrefs.trafficEnabled)"вкл" else "выкл")){
+            val enabled=trafficPrefs.trafficEnabled
+            AlertDialog.Builder(this).setTitle("Дорожная обстановка")
+                .setMessage("Цветной слой пробок Google и расчёт маршрута по актуальному трафику. "+
+                    "Проверка альтернативы раз в 5 минут во время поездки при надёжном GPS. "+
+                    "Отдельные значки ДТП не предоставляются текущим SDK.")
+                .setPositiveButton(if(enabled)"Выключить" else "Включить"){_,_->
+                    trafficPrefs.trafficEnabled=!enabled
+                    Toast.makeText(this,if(enabled)"Пробки выключены" else "Пробки включены",
+                        Toast.LENGTH_SHORT).show()
+                }.setNegativeButton("Отмена",null).show()
+        }
+
         section("BLUETOOTH И OBD")
         item("Проверить Bluetooth и GPS") { checkBluetoothGps() }
         item("Выбрать ELM327") { chooseBluetooth() }

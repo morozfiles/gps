@@ -37,6 +37,11 @@ class NavigatorPrefs(context: Context) {
                 store.edit().putFloat("obdFactor",value.toFloat()).apply()
         }
 
+    /** Google traffic layer and traffic-aware routing are one persistent option. */
+    var trafficEnabled:Boolean
+        get()=store.getBoolean("trafficEnabled",BuildConfig.FYT7870_HEAD_UNIT)
+        set(value){store.edit().putBoolean("trafficEnabled",value).apply()}
+
     /** Off by default: only a deliberate user tap enables learned DR gains. */
     var learnedDrEnabled: Boolean
         get()=store.getBoolean("learnedDrEnabled",false)
