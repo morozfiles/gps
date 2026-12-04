@@ -894,6 +894,25 @@ class MainActivity : Activity() {
 
         section("КАРТА И МАРШРУТ")
         val trafficPrefs=NavigatorPrefs(this)
+        val routeBudget=RouteRequestBudget(this)
+        val quota=routeBudget.snapshot()
+        item("Запросы маршрутов · ${quota.daily}/${TrafficRoutingPolicy.DAILY_CAP} за сутки"){
+            val q=routeBudget.snapshot()
+            val info="Сегодня: ${q.daily} из ${TrafficRoutingPolicy.DAILY_CAP} запросов\n"+
+                "За месяц: ${q.monthly} из ${TrafficRoutingPolicy.MONTHLY_CAP}\n"+
+                "Осталось автоматических: ${q.automaticRemaining}\n"+
+                "Осталось для ручного построения: ${q.manualRemaining}\n\n"+
+                "Последние 30 запросов за сутки зарезервированы для ручного построения. "+
+                "Автоперестроение, обновление сохранённого маршрута и проверка пробок "+
+                "используют общий автоматический порог 120.\n\n"+
+                "Суточный сброс: "+RouteQuotaClock.display(RouteQuotaClock.nextReset(q.now))+
+                "\nМесячный сброс: "+RouteQuotaClock.display(RouteQuotaClock.nextReset(q.now,true))+
+                "\n\nСчётчик показывает попытки с этой установки, включая неудачные. "+
+                "Общая квота Google Cloud может быть исчерпана раньше другими устройствами."+
+                (q.blockedReason(true)?.let{"\n\n"+it}?:"")
+            AlertDialog.Builder(this).setTitle("Лимиты Google Routes")
+                .setMessage(info).setPositiveButton("Закрыть",null).show()
+        }
         item("Пробки и учёт трафика · "+(if(trafficPrefs.trafficEnabled)"вкл" else "выкл")){
             val enabled=trafficPrefs.trafficEnabled
             AlertDialog.Builder(this).setTitle("Дорожная обстановка")

@@ -5,11 +5,28 @@ import org.junit.Test
 
 class TrafficRoutingPolicyTest {
     @Test fun reserveManualRequestsAndCapMonthlyUsage(){
-        assertTrue(TrafficRoutingPolicy.allowed(79,2999,true))
-        assertFalse(TrafficRoutingPolicy.allowed(80,100,true))
-        assertTrue(TrafficRoutingPolicy.allowed(80,100,false))
-        assertFalse(TrafficRoutingPolicy.allowed(100,100,false))
-        assertFalse(TrafficRoutingPolicy.allowed(0,3000,false))
+        assertTrue(TrafficRoutingPolicy.allowed(119,4649,true))
+        assertFalse(TrafficRoutingPolicy.allowed(120,100,true))
+        assertTrue(TrafficRoutingPolicy.allowed(120,100,false))
+        assertTrue(TrafficRoutingPolicy.allowed(149,4649,false))
+        assertFalse(TrafficRoutingPolicy.allowed(150,150,false))
+        assertFalse(TrafficRoutingPolicy.allowed(0,4650,false))
+        val q=RouteQuotaSnapshot(120,120,0L,1L)
+        assertEquals(30,q.manualRemaining)
+        assertEquals(0,q.automaticRemaining)
+        assertNotNull(q.blockedReason(true))
+        assertNull(q.blockedReason(false))
+        assertNotNull(RouteQuotaSnapshot(0,0,1000L,1L).blockedReason(false))
+    }
+    @Test fun pacificResetUsesDaylightSaving(){
+        fun utc(s:String):Long=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",java.util.Locale.US)
+            .apply{timeZone=java.util.TimeZone.getTimeZone("UTC")}.parse(s)!!.time
+        val winter=utc("2026-12-04 07:30")
+        assertEquals("2026-12-03",RouteQuotaClock.day(winter))
+        assertEquals(utc("2026-12-04 08:00"),RouteQuotaClock.nextReset(winter))
+        val summer=utc("2026-07-01 06:30")
+        assertEquals("2026-06-30",RouteQuotaClock.day(summer))
+        assertEquals(utc("2026-07-01 07:00"),RouteQuotaClock.nextReset(summer,true))
     }
     @Test fun offerOnlyIfMoreThanThreeMinutesFaster(){
         assertNull(TrafficRoutingPolicy.saving(600,420))

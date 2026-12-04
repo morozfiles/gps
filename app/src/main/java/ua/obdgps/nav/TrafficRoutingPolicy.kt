@@ -5,9 +5,9 @@ import kotlin.math.*
 internal object TrafficRoutingPolicy {
     const val CHECK_INTERVAL_MS=300_000L
     const val OFFER_MAX_MS=30_000L
-    const val DAILY_CAP=100
-    const val AUTOMATIC_DAILY_CAP=80
-    const val MONTHLY_CAP=3000
+    const val DAILY_CAP=150
+    const val AUTOMATIC_DAILY_CAP=120
+    const val MONTHLY_CAP=4650
 
     fun allowed(dayCount:Int,monthCount:Int,automatic:Boolean):Boolean =
         dayCount<(if(automatic)AUTOMATIC_DAILY_CAP else DAILY_CAP) &&

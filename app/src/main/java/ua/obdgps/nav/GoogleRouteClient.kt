@@ -47,12 +47,10 @@ internal class GoogleRouteClient(private val context: Context) {
 
     private fun fetchAll(a:RoutingEngine.Point,b:RoutingEngine.Point,
                          automatic:Boolean=false):List<RoutingEngine.Route> {
-        if(BuildConfig.FYT7870_HEAD_UNIT)require(budget.reserve(automatic)){
-            "Лимит запросов маршрутов на сегодня или месяц исчерпан"
-        }
         val traffic=BuildConfig.FYT7870_HEAD_UNIT && prefs.trafficEnabled
         val key=BuildConfig.GOOGLE_ROUTES_KEY
         require(key.isNotBlank()){"Не задан GOOGLE_ROUTES_API_KEY"}
+        if(BuildConfig.FYT7870_HEAD_UNIT)budget.reserve(automatic)
         fun location(p:RoutingEngine.Point)=JSONObject().put("location",
             JSONObject().put("latLng",JSONObject()
                 .put("latitude",p.lat).put("longitude",p.lon)))
@@ -78,8 +76,17 @@ internal class GoogleRouteClient(private val context: Context) {
             c.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
             val response=(if(c.responseCode in 200..299)c.inputStream else c.errorStream)
                 ?.bufferedReader()?.use{it.readText().take(2000000)}?:""
-            if(c.responseCode !in 200..299)
-                error("Google Routes HTTP "+c.responseCode+": "+response.take(150))
+            val code=c.responseCode
+            val quotaError=code==429 || ((code==403 || code==400) &&
+                (response.contains("RESOURCE_EXHAUSTED",true) ||
+                 response.contains("RATE_LIMIT_EXCEEDED",true) ||
+                 response.contains("quotaExceeded",true) ||
+                 response.contains("rateLimitExceeded",true) ||
+                 response.contains("QUOTA_EXCEEDED",true)))
+            if(quotaError && BuildConfig.FYT7870_HEAD_UNIT)
+                throw RouteQuotaException(budget.markCloudLimited(response,c.getHeaderField("Retry-After")))
+            if(code !in 200..299)
+                error("Google Routes HTTP "+code+": "+response.take(150))
             val all=JSONObject(response).getJSONArray("routes")
             require(all.length()>0){"Google не вернул маршрутов"}
             (0 until all.length()).map { ri ->

@@ -161,6 +161,17 @@ class GoogleDrMapActivity:Activity() {
     private var lastRerouteAt=0L
     private var reroutePending=false
     private val trafficPrefs by lazy { NavigatorPrefs(applicationContext) }
+    private val routeBudget by lazy { RouteRequestBudget(applicationContext) }
+    private var quotaSnapshot:RouteQuotaSnapshot?=null
+    private var quotaReadMs=0L
+    private fun currentQuota():RouteQuotaSnapshot{
+        val now=SystemClock.elapsedRealtime()
+        val old=quotaSnapshot
+        if(old!=null && now-quotaReadMs in 0L..1500L)return old
+        return routeBudget.snapshot().also{quotaSnapshot=it;quotaReadMs=now}
+    }
+    private fun automaticQuotaBlock():String? =
+        if(BuildConfig.FYT7870_HEAD_UNIT)currentQuota().blockedReason(true) else null
     private lateinit var trafficOfferButton:Button
     private var trafficCheckPending=false
     private var trafficLastCheck=0L
@@ -1275,7 +1286,9 @@ class GoogleDrMapActivity:Activity() {
                 saveRouteSession(false)
                 direction.text="Выбери линию на карте или вариант ниже, затем «Поехали»"
             },onFailure={e->
-                showError("Маршрут Google: "+(e.localizedMessage?:"нет ответа"))
+                quotaSnapshot=null
+                showError(if(e is RouteQuotaException)e.message?:"Лимит запросов"
+                    else "Маршрут Google: "+(e.localizedMessage?:"нет ответа"))
             })
         }
     }
@@ -2089,6 +2102,10 @@ class GoogleDrMapActivity:Activity() {
             tracker.remainingMeters<500.0)return
         if(trafficLastCheck==0L){trafficLastCheck=now;return}
         if(now-trafficLastCheck<TrafficRoutingPolicy.CHECK_INTERVAL_MS)return
+        if(automaticQuotaBlock()!=null){
+            clearTrafficOffer()
+            return
+        }
         val local=tracker.match(raw)
         if(local==null || local.lateralMeters>35.0)return
         val to=destination?:return
@@ -2103,6 +2120,7 @@ class GoogleDrMapActivity:Activity() {
         client.requestAlternatives(origin,to,automatic=true){result->
             if(epoch!=trafficEpoch)return@requestAlternatives
             trafficCheckPending=false
+            quotaSnapshot=null
             if(isFinishing || isDestroyed || !mapForeground || !active || State.dr ||
                 !trafficPrefs.trafficEnabled || candidates.getOrNull(chosen)!==route ||
                 reroutePending || !freshTrustedGps())return@requestAlternatives
@@ -2153,13 +2171,19 @@ class GoogleDrMapActivity:Activity() {
             direction.text="Возможный съезд с маршрута — проверяю GPS"
         if(now-offRouteSinceMs<8_000L || now-lastRerouteAt<120_000L ||
             reroutePending)return
+        val quotaBlock=automaticQuotaBlock()
+        if(quotaBlock!=null){
+            direction.text=quotaBlock
+            return
+        }
         val to=destination?:return
         lastRerouteAt=now
         resetTrafficState()
         reroutePending=true
         direction.text="Отклонение от маршрута. Перестраиваю по GPS..."
         val origin=RoutingEngine.Point(raw.lat,raw.lon)
-        client.requestAlternatives(origin,to){result->
+        client.requestAlternatives(origin,to,automatic=true){result->
+            quotaSnapshot=null
             reroutePending=false
             if(isFinishing || isDestroyed || !active)return@requestAlternatives
             result.fold(onSuccess={options->
@@ -2175,8 +2199,8 @@ class GoogleDrMapActivity:Activity() {
                     speak("Маршрут перестроен")
                 }
             },onFailure={e->
-                direction.text="Перестроение не удалось: "+
-                    (e.localizedMessage?:"сеть")
+                direction.text=if(e is RouteQuotaException)e.message?:"Лимит запросов"
+                    else "Перестроение не удалось: "+(e.localizedMessage?:"сеть")
             })
         }
     }
@@ -2218,9 +2242,11 @@ class GoogleDrMapActivity:Activity() {
             fix.source!="GPS" || fix.accuracy>50f || State.dr ||
             (!BuildConfig.FYT7870_HEAD_UNIT &&
                 AirAlerts.autoNavigationAlertActive()))return
+        if(automaticQuotaBlock()!=null)return
         val dest=destination?:return
         savedRouteRefreshAttempted=true
-        client.requestAlternatives(RoutingEngine.Point(fix.lat,fix.lon),dest){result->
+        client.requestAlternatives(RoutingEngine.Point(fix.lat,fix.lon),dest,automatic=true){result->
+            quotaSnapshot=null
             if(isFinishing || isDestroyed || !active)return@requestAlternatives
             result.getOrNull()?.firstOrNull()?.let{newRoute->
                 resetTrafficState()
@@ -2405,6 +2431,17 @@ class GoogleDrMapActivity:Activity() {
                 // this from DR, Wi-Fi alone or a spoofed GPS jump.
                 checkOffRoute(route,raw,gnssTrusted,now)
                 checkTraffic(route,raw,gnssTrusted,now)
+                if(BuildConfig.FYT7870_HEAD_UNIT){
+                    val q=currentQuota()
+                    if(q.blockedReason(true)!=null){
+                        clearTrafficOffer()
+                        hardwareStatus.text=hardwareStatus.text.toString()+" · "+
+                            (if(q.cloudBlockedUntil>q.now)"Google: квота ограничена до "+
+                                RouteQuotaClock.display(q.cloudBlockedUntil)
+                            else if(q.manualRemaining==0)"Лимит маршрутов исчерпан"
+                            else "Автозапросы остановлены · ручных осталось ${q.manualRemaining}")
+                    }
+                }
             }
             latestDisplayed=visible
             updateAccuracyCircle(visible)
@@ -2460,6 +2497,7 @@ class GoogleDrMapActivity:Activity() {
     override fun onResume(){
         super.onResume()
         mapForeground=true
+        quotaSnapshot=null
         map?.isTrafficEnabled=BuildConfig.FYT7870_HEAD_UNIT && trafficPrefs.trafficEnabled
         if(!trafficPrefs.trafficEnabled)resetTrafficState()
         if(::mapView.isInitialized){
