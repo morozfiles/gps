@@ -1008,7 +1008,17 @@ class NavService: Service(), LocationListener {
             location.latitude,location.longitude,it)}
         val freshObd=State.speed!=null && now-speedTime in 0L..3500L &&
             (correctedSpeed()?:0.0)>=3.0
-        val evidence=FytGpsRecoveryPolicy.evaluate(
+        val externalMoving=BuildConfig.FYT7870_HEAD_UNIT && location.isMock &&
+            location.hasSpeed() && freshObd &&
+            abs(kmh-(correctedSpeed()?:0.0))<=max(8.0,(correctedSpeed()?:0.0)*0.25) &&
+            location.accuracy in 1f..50f &&
+            routeGap!=null && routeGap<=FytGpsRecoveryPolicy.ROUTE_MAX_DISTANCE_METERS &&
+            (netGap==null || netGap<=1000.0)
+        // Allow recovery despite moderate DR/network drift, but retain
+        // a longer motion verification window and gross network veto.
+        val evidence=if(externalMoving)
+            FytGpsRecoveryPolicy.Evidence.ROUTE_WITH_MOTION
+        else FytGpsRecoveryPolicy.evaluate(
             drGap,State.driftMeters,netGap,
             network?.accuracy?.toDouble(),routeGap,freshObd,true)
         if(evidence==FytGpsRecoveryPolicy.Evidence.REJECTED){
@@ -1547,7 +1557,8 @@ class NavService: Service(), LocationListener {
                 }
                 val gap=road?.let{GpsFixConsensus.routeDistanceMeters(
                     location.latitude,location.longitude,it)}
-                if(gap==null || gap<=150.0)
+                if((gap==null || gap<=150.0) &&
+                    location.hasSpeed() && location.speed*3.6 in 0.0..180.0)
                     lastPlausibleExternalCandidateMs=now
             }
             val externalHold=max(lastExternalAcceptedMs,
@@ -1667,10 +1678,13 @@ class NavService: Service(), LocationListener {
                 val maxDistance=max(65.0, max(obd,
                     kmh?:0.0)/3.6*dt + location.accuracy*2.5 + 35.0)
                 if(previous.distanceTo(location)>maxDistance) {
-                    State.gpsText="GPS: скачок координат отклонён"
-                    lastRejectedGps=now
-                    if(gpsQuarantined)resetQuarantineEvidence(State.gpsText)
-                    return
+                    if(external && State.dr){
+                        quarantineGps(now,"GM906BT: новый поток после потери GPS")
+                    }else{
+                        State.gpsText="GPS: скачок координат отклонён"
+                        lastRejectedGps=now
+                        return
+                    }
                 }
             }
         }
@@ -1769,8 +1783,8 @@ class NavService: Service(), LocationListener {
 
         if(State.dr) {
             // Position can be refined after three good samples. Switching
-            // the primary source to GPS requires far stronger evidence:
-            // >=18 samples sustained over >=30 seconds, without long gaps.
+            // the primary source requires five verified samples over five seconds.
+            // Spoofing quarantine has its own longer verification window.
             if(gpsRecoveryLast>0L &&
                 now-gpsRecoveryLast>gpsRecoveryMaxGapMs){
                 gpsRecoveryCount=0
