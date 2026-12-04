@@ -9,7 +9,7 @@ import android.system.OsConstants;
 import java.io.File;
 public class MainActivity extends Activity {
  TextView output;
- @Override public void onCreate(Bundle b){super.onCreate(b);
+ @Override public void onCreate(Bundle savedState){super.onCreate(savedState);
  LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(24,20,24,20);
  TextView title=new TextView(this);title.setText("STAG FYT • диагностика второго Bluetooth");title.setTextSize(24);l.addView(title);
  Button scan=new Button(this);scan.setText("Проверить интерфейсы FYT");l.addView(scan);
