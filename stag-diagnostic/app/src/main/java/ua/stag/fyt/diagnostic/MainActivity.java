@@ -17,9 +17,23 @@ public class MainActivity extends Activity {
  probe.setOnClickListener(v->{probe.setEnabled(false);new Thread(()->{String result=probePort();runOnUiThread(()->{output.append(result);probe.setEnabled(true);});}).start();});
  Button inspect=new Button(this);inspect.setText("Исследовать API FYT");l.addView(inspect);
  inspect.setOnClickListener(v->{inspect.setEnabled(false);new Thread(()->{String result=inspectApi();runOnUiThread(()->{output.append(result);inspect.setEnabled(true);});}).start();});
+ Button monitor=new Button(this);monitor.setText("Запустить журнал Bluetooth FYT");l.addView(monitor);
+ monitor.setOnClickListener(v->{if(receiver==null){startMonitor();monitor.setText("Остановить журнал");}else{stopMonitor();monitor.setText("Запустить журнал Bluetooth FYT");}});
+ Button export=new Button(this);export.setText("Сохранить системные APK FYT");l.addView(export);
+ export.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/zip");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"FYT-system-apps.zip");startActivityForResult(i,41);});
  Button copy=new Button(this);copy.setText("Копировать отчёт");l.addView(copy);
  ScrollView scroll=new ScrollView(this);output=new TextView(this);output.setTextSize(16);scroll.addView(output);l.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(l);
  scan.setOnClickListener(v->check());copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("FYT diagnostic",output.getText()));Toast.makeText(this,"Отчёт скопирован",0).show();});check();}
+ BroadcastReceiver receiver;
+ void startMonitor(){
+ IntentFilter f=new IntentFilter();
+ for(String a:new String[]{"com.bt.ACTION_BT_CONNECTION_CHANGE","com.bt.ACTION_BT_CONNECTION_REQUEST","ACTION_BT_CONNECT_SERVER","com.syu.bt.ACTION_BT_CONNECT_SERVER"})f.addAction(a);
+ receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){StringBuilder s=new StringBuilder("\n").append(new java.util.Date()).append(" ").append(i.getAction());try{Bundle b=i.getExtras();if(b!=null)for(String k:b.keySet()){String low=k.toLowerCase(java.util.Locale.ROOT);if(low.contains("mac")||low.contains("event")||low.contains("state")||low.contains("name")||low.contains("address"))s.append("\n").append(k).append("=").append(String.valueOf(b.get(k)));else s.append("\n").append(k).append(" [value omitted]");}}catch(Exception e){s.append(e);}output.append(s.append("\n").toString());}};
+ try{if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_EXPORTED);else registerReceiver(receiver,f);output.append("\n=== FYT event monitor started ===\n");}catch(Exception e){receiver=null;output.append(e.toString());}
+ }
+ void stopMonitor(){if(receiver!=null){unregisterReceiver(receiver);receiver=null;output.append("\nMonitor stopped\n");}}
+ @Override protected void onDestroy(){stopMonitor();super.onDestroy();}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=41||result!=RESULT_OK||data==null)return;android.net.Uri uri=data.getData();new Thread(()->{String msg;try(java.io.OutputStream raw=getContentResolver().openOutputStream(uri);java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(raw)){for(String pkg:new String[]{"com.syu.bt","com.syu.ms"}){ApplicationInfo ai=getPackageManager().getApplicationInfo(pkg,0);java.util.ArrayList<String> paths=new java.util.ArrayList<>();paths.add(ai.sourceDir);if(ai.splitSourceDirs!=null)java.util.Collections.addAll(paths,ai.splitSourceDirs);int idx=0;for(String p:paths){zip.putNextEntry(new java.util.zip.ZipEntry(pkg+"-"+(idx++)+".apk"));try(java.io.InputStream in=new java.io.FileInputStream(p)){byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1)zip.write(b,0,n);}zip.closeEntry();}}msg="System APK archive saved";}catch(Exception e){msg=e.toString();}final String m=msg;runOnUiThread(()->output.append("\n"+m+"\n"));}).start();}
  String inspectApi(){
  StringBuilder out=new StringBuilder("\n=== FYT API inventory ===\n");
  for(String pkg:new String[]{"com.syu.bt","com.syu.ms"}){
@@ -36,7 +50,7 @@ public class MainActivity extends Activity {
  byte[] d=buf.toByteArray();if(d.length<112)continue;java.nio.ByteBuffer bb=java.nio.ByteBuffer.wrap(d).order(java.nio.ByteOrder.LITTLE_ENDIAN);int count=bb.getInt(56),off=bb.getInt(60);
  if(count<0||count>2000000||off<0||off+4L*count>d.length)continue;
  for(int i=0;i<count;i++){int p=bb.getInt(off+4*i);if(p<0||p>=d.length)continue;while(p<d.length&&(d[p++]&128)!=0){}int start=p;while(p<d.length&&d[p]!=0&&p-start<240)p++;if(p>=d.length||p-start>=240)continue;String str=new String(d,start,p-start,java.nio.charset.StandardCharsets.UTF_8);String low=str.toLowerCase(java.util.Locale.ROOT);
- if(low.contains("spp")||low.contains("rf_serial")||low.contains("rfcomm")||low.contains("bt_serial")||low.contains("imodule")||low.contains("itoolkit")||low.contains("bluetoothconnect")||low.contains("btconnect")||low.contains("bt_connect")||low.contains("btpair")||low.contains("bt_pair")){if(str.matches("[ -~]+"))hits.add(str);}
+ if(low.contains("spp")||low.contains("rf_serial")||low.contains("rfcomm")||low.contains("bt_serial")||low.contains("imodule")||low.contains("itoolkit")||low.contains("bluetoothconnect")||low.contains("btconnect")||low.contains("bt_connect")||low.contains("btpair")||low.contains("bt_pair")||low.contains("modulemanager")||low.contains("moduleproxy")||low.contains("btmodule")||low.contains("bluetooth")&&low.contains("syu")||low.contains("action_bt")||low.contains("extra_bt")||low.contains("serialport")||low.contains("sendcmd")||low.contains("bt_cmd")){if(str.matches("[ -~]+"))hits.add(str);}
  }
  }}
  int printed=0;for(String h:hits){if(printed++>=250){out.append("Truncated\n");break;}out.append(h).append("\n");}out.append("Matches: ").append(hits.size()).append("\n");
