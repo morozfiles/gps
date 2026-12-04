@@ -19,7 +19,8 @@ public class MainActivity extends Activity {
  inspect.setOnClickListener(v->{inspect.setEnabled(false);new Thread(()->{String result=inspectApi();runOnUiThread(()->{output.append(result);inspect.setEnabled(true);});}).start();});
  Button monitor=new Button(this);monitor.setText("Запустить журнал Bluetooth FYT");l.addView(monitor);
  monitor.setOnClickListener(v->{if(receiver==null){startMonitor();monitor.setText("Остановить журнал");}else{stopMonitor();monitor.setText("Запустить журнал Bluetooth FYT");}});
- Button ipc=new Button(this);ipc.setText("Проверить канал второго Bluetooth FYT");l.addView(ipc);ipc.setOnClickListener(v->probeIpc());
+ Button ipc=new Button(this);ipc.setText("Проверить канал второго Bluetooth FYT");l.addView(ipc);ipc.setOnClickListener(v->{probeIpc();if(receiver==null)startMonitor();new Thread(()->{String report=inspectApi()+inventoryMethods();runOnUiThread(()->output.append(report));}).start();});
+ Button saveReport=new Button(this);saveReport.setText("Сохранить полный отчёт в Download");l.addView(saveReport);saveReport.setOnClickListener(v->{String report=output.getText().toString();try{ContentValues cv=new ContentValues();cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"FYT-diagnostic-report.txt");cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"text/plain");cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,"Download");android.net.Uri u=getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv);try(java.io.OutputStream stream=getContentResolver().openOutputStream(u)){stream.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));}Toast.makeText(this,"Отчёт сохранён",1).show();}catch(Exception e){output.append(e.toString());}});
  Button export=new Button(this);export.setText("Сохранить системные APK FYT");l.addView(export);
  export.setOnClickListener(v->{export.setEnabled(false);new Thread(()->{String msg;android.net.Uri uri=null;try{
  ContentValues cv=new ContentValues();cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"FYT-system-apps.zip");cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"application/zip");cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS);cv.put(android.provider.MediaStore.MediaColumns.IS_PENDING,1);
@@ -40,9 +41,11 @@ public class MainActivity extends Activity {
  public void onServiceDisconnected(ComponentName n){output.append(n+" disconnected\n");}
  public void onNullBinding(ComponentName n){output.append(n+" null binder\n");}
  };
- try{Intent i=new Intent();i.setComponent(new ComponentName("com.syu.ms",name));boolean ok=bindService(i,conn,0);output.append(name+" bind="+ok+"\n");if(ok)ipcConnections.add(conn);}catch(Exception e){output.append(name+" "+e+"\n");}
+ try{Intent i=new Intent();i.setComponent(new ComponentName("com.syu.ms",name));boolean ok=bindService(i,conn,Context.BIND_AUTO_CREATE);output.append(name+" bind="+ok+"\n");if(ok)ipcConnections.add(conn);}catch(Exception e){output.append(name+" "+e+"\n");}
  }
  }
+ String inventoryMethods(){StringBuilder out=new StringBuilder("\n=== IPC method inventory ===\n");for(String pkg:new String[]{"com.syu.bt","com.syu.ms"})try{ApplicationInfo ai=getPackageManager().getApplicationInfo(pkg,0);try(java.util.zip.ZipFile z=new java.util.zip.ZipFile(ai.sourceDir)){java.util.Enumeration<? extends java.util.zip.ZipEntry> en=z.entries();while(en.hasMoreElements()){java.util.zip.ZipEntry e=en.nextElement();if(!e.getName().matches("classes[0-9]*\\.dex"))continue;byte[] d;try(java.io.InputStream in=z.getInputStream(e)){d=in.readAllBytes();}java.nio.ByteBuffer b=java.nio.ByteBuffer.wrap(d).order(java.nio.ByteOrder.LITTLE_ENDIAN);int so=b.getInt(60),to=b.getInt(68),mo=b.getInt(92),mc=b.getInt(88);for(int i=0;i<mc;i++){int p=mo+i*8;String cls=dexString(d,b,so,b.getInt(to+4*(b.getShort(p)&65535)));String name=dexString(d,b,so,b.getInt(p+4));if(cls.contains("IRemoteToolkit")||cls.contains("IRemoteModule")||cls.contains("Ipc_786")||cls.contains("Ipc_New"))out.append(cls).append(" ").append(name).append(" proto=").append(b.getShort(p+2)&65535).append("\n");}}}}catch(Exception e){out.append(e).append("\n");}return out.toString();}
+ String dexString(byte[] d,java.nio.ByteBuffer b,int so,int idx){int p=b.getInt(so+idx*4);while((d[p++]&128)!=0){}int start=p;while(d[p]!=0)p++;return new String(d,start,p-start,java.nio.charset.StandardCharsets.UTF_8);}
  BroadcastReceiver receiver;
  void startMonitor(){
  IntentFilter f=new IntentFilter();
