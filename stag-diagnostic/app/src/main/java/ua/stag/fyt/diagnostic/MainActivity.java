@@ -15,9 +15,35 @@ public class MainActivity extends Activity {
  Button scan=new Button(this);scan.setText("Проверить интерфейсы FYT");l.addView(scan);
  Button probe=new Button(this);probe.setText("Проверить открытие rf_serial");l.addView(probe);
  probe.setOnClickListener(v->{probe.setEnabled(false);new Thread(()->{String result=probePort();runOnUiThread(()->{output.append(result);probe.setEnabled(true);});}).start();});
+ Button inspect=new Button(this);inspect.setText("Исследовать API FYT");l.addView(inspect);
+ inspect.setOnClickListener(v->{inspect.setEnabled(false);new Thread(()->{String result=inspectApi();runOnUiThread(()->{output.append(result);inspect.setEnabled(true);});}).start();});
  Button copy=new Button(this);copy.setText("Копировать отчёт");l.addView(copy);
  ScrollView scroll=new ScrollView(this);output=new TextView(this);output.setTextSize(16);scroll.addView(output);l.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(l);
  scan.setOnClickListener(v->check());copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("FYT diagnostic",output.getText()));Toast.makeText(this,"Отчёт скопирован",0).show();});check();}
+ String inspectApi(){
+ StringBuilder out=new StringBuilder("\n=== FYT API inventory ===\n");
+ for(String pkg:new String[]{"com.syu.bt","com.syu.ms"}){
+ try{
+ ApplicationInfo ai=getPackageManager().getApplicationInfo(pkg,0);
+ out.append(pkg).append("\n");
+ java.util.ArrayList<String> paths=new java.util.ArrayList<>();paths.add(ai.sourceDir);if(ai.splitSourceDirs!=null)java.util.Collections.addAll(paths,ai.splitSourceDirs);
+ java.util.TreeSet<String> hits=new java.util.TreeSet<>();
+ for(String path:paths)try(java.util.zip.ZipFile zip=new java.util.zip.ZipFile(path)){
+ java.util.Enumeration<? extends java.util.zip.ZipEntry> en=zip.entries();
+ while(en.hasMoreElements()){java.util.zip.ZipEntry e=en.nextElement();String n=e.getName();if(!n.matches("classes[0-9]*\\.dex"))continue;
+ if(e.getSize()>40000000)continue;
+ java.io.ByteArrayOutputStream buf=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=zip.getInputStream(e)){byte[] b=new byte[8192];int k;while((k=in.read(b))!=-1){buf.write(b,0,k);if(buf.size()>40000000)break;}}
+ byte[] d=buf.toByteArray();if(d.length<112)continue;java.nio.ByteBuffer bb=java.nio.ByteBuffer.wrap(d).order(java.nio.ByteOrder.LITTLE_ENDIAN);int count=bb.getInt(56),off=bb.getInt(60);
+ if(count<0||count>2000000||off<0||off+4L*count>d.length)continue;
+ for(int i=0;i<count;i++){int p=bb.getInt(off+4*i);if(p<0||p>=d.length)continue;while(p<d.length&&(d[p++]&128)!=0){}int start=p;while(p<d.length&&d[p]!=0&&p-start<240)p++;if(p>=d.length||p-start>=240)continue;String str=new String(d,start,p-start,java.nio.charset.StandardCharsets.UTF_8);String low=str.toLowerCase(java.util.Locale.ROOT);
+ if(low.contains("spp")||low.contains("rf_serial")||low.contains("rfcomm")||low.contains("bt_serial")||low.contains("imodule")||low.contains("itoolkit")||low.contains("bluetoothconnect")||low.contains("btconnect")||low.contains("bt_connect")||low.contains("btpair")||low.contains("bt_pair")){if(str.matches("[ -~]+"))hits.add(str);}
+ }
+ }}
+ int printed=0;for(String h:hits){if(printed++>=250){out.append("Truncated\n");break;}out.append(h).append("\n");}out.append("Matches: ").append(hits.size()).append("\n");
+ }catch(Exception e){out.append(e.toString()).append("\n");}
+ }
+ out.append("Static APK inspection only. No service calls, no serial writes, no Bluetooth API.\n");return out.toString();
+ }
  String probePort(){
  StringBuilder s=new StringBuilder("\n\n=== rf_serial: открытие без передачи данных ===\n");
  for(int mode:new int[]{OsConstants.O_RDONLY,OsConstants.O_RDWR}){
