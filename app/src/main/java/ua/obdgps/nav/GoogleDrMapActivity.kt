@@ -974,15 +974,22 @@ class GoogleDrMapActivity:Activity() {
      * recorder in this app; the recognised address goes into normal search.
      */
     @Suppress("DEPRECATION")
-    private fun startVoiceSearch(){
+    private fun startVoiceSearch(language:String="uk-UA"){
         if(active)return
         searchPopup?.dismiss()
         val recognition=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE,
-                Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3)
+                language)
+            // Optional on newer recognizers; Android 13 providers may ignore these.
+            putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION",true)
+            putStringArrayListExtra("android.speech.extra.LANGUAGE_DETECTION_ALLOWED_LANGUAGES",
+                arrayListOf("uk-UA","ru-RU"))
+            putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH","balanced")
+            putStringArrayListExtra("android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES",
+                arrayListOf("uk-UA","ru-RU"))
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,8)
             putExtra(RecognizerIntent.EXTRA_PROMPT,
                 "Назови адрес или место назначения")
         }
@@ -998,18 +1005,18 @@ class GoogleDrMapActivity:Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode!=voiceSearchRequestCode || resultCode!=RESULT_OK)return
         val words=data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull{it.isNotBlank()}?.trim()
-        if(words.isNullOrBlank()){
+            ?.map{it.trim()}?.filter{it.isNotBlank()}?.distinct().orEmpty()
+        if(words.isEmpty()){
             showError("Адрес не распознан — попробуй ещё раз")
             return
         }
-        searchField.setText(words)
-        searchField.setSelection(words.length)
-        search()
+        searchField.setText(words.first())
+        searchField.setSelection(words.first().length)
+        search(words)
     }
 
     @Suppress("DEPRECATION")
-    private fun search() {
+    private fun search(voice:List<String> = emptyList()) {
         searchPopup?.dismiss()
         val term=searchField.text.toString().trim()
         if(term.length<3){showError("Введи название или адрес");return}
@@ -1034,18 +1041,43 @@ class GoogleDrMapActivity:Activity() {
         geocodeWorker.execute {
             val result=runCatching {
                 require(Geocoder.isPresent()){"Системный поиск адресов недоступен"}
-                Geocoder(this,Locale("uk","UA"))
-                    .getFromLocationName(term,7).orEmpty().filter {
-                        it.hasLatitude() && it.hasLongitude()
+                val queries=(if(voice.isEmpty())listOf(term) else voice.take(5))
+                val found=mutableListOf<android.location.Address>()
+                for(query in queries){
+                    for(lang in listOf("uk","ru")){
+                        val matches=runCatching {
+                            Geocoder(this,Locale(lang,"UA"))
+                                .getFromLocationName(query,7).orEmpty()
+                        }.getOrDefault(emptyList())
+                        found.addAll(matches.filter{it.hasLatitude() && it.hasLongitude()})
                     }
+                    if(found.isNotEmpty() && voice.isEmpty())break
+                }
+                found.distinctBy {
+                    Pair(kotlin.math.round(it.latitude*100000),
+                        kotlin.math.round(it.longitude*100000))
+                }.take(15)
             }
             handler.post {
                 if(isFinishing || isDestroyed || request!=searchRequest)return@post
                 result.fold(onSuccess={addresses->
-                    if(addresses.isEmpty()){showError("Ничего не найдено. Укажи точку на карте.");return@fold}
+                    if(addresses.isEmpty()){
+                        if(voice.isNotEmpty()) AlertDialog.Builder(this)
+                            .setTitle("Адрес не найден")
+                            .setItems(arrayOf("Повторить на украинском","Повторить на русском")){_,n->
+                                startVoiceSearch(if(n==0)"uk-UA" else "ru-RU")
+                            }.setNegativeButton("Отмена",null).show()
+                        else showError("Ничего не найдено. Укажи точку на карте.")
+                        return@fold
+                    }
                     val labels=addresses.map {
                         it.getAddressLine(0)?:it.featureName?:"Найденный адрес"
                     }.toTypedArray()
+                    if(addresses.size==1){
+                        selectMapPoint(addresses[0].latitude,addresses[0].longitude,labels[0])
+                        searchPrefs.remember(labels[0])
+                        return@fold
+                    }
                     AlertDialog.Builder(this).setTitle("Выбери место")
                         .setItems(labels){_,n->
                             selectMapPoint(addresses[n].latitude,
