@@ -19,6 +19,7 @@ public class MainActivity extends Activity {
  inspect.setOnClickListener(v->{inspect.setEnabled(false);new Thread(()->{String result=inspectApi();runOnUiThread(()->{output.append(result);inspect.setEnabled(true);});}).start();});
  Button monitor=new Button(this);monitor.setText("Запустить журнал Bluetooth FYT");l.addView(monitor);
  monitor.setOnClickListener(v->{if(receiver==null){startMonitor();monitor.setText("Остановить журнал");}else{stopMonitor();monitor.setText("Запустить журнал Bluetooth FYT");}});
+ Button ipc=new Button(this);ipc.setText("Проверить канал второго Bluetooth FYT");l.addView(ipc);ipc.setOnClickListener(v->probeIpc());
  Button export=new Button(this);export.setText("Сохранить системные APK FYT");l.addView(export);
  export.setOnClickListener(v->{export.setEnabled(false);new Thread(()->{String msg;android.net.Uri uri=null;try{
  ContentValues cv=new ContentValues();cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"FYT-system-apps.zip");cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"application/zip");cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS);cv.put(android.provider.MediaStore.MediaColumns.IS_PENDING,1);
@@ -30,6 +31,18 @@ public class MainActivity extends Activity {
  Button copy=new Button(this);copy.setText("Копировать отчёт");l.addView(copy);
  ScrollView scroll=new ScrollView(this);output=new TextView(this);output.setTextSize(16);scroll.addView(output);l.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(l);
  scan.setOnClickListener(v->check());copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("FYT diagnostic",output.getText()));Toast.makeText(this,"Отчёт скопирован",0).show();});check();}
+ final java.util.ArrayList<ServiceConnection> ipcConnections=new java.util.ArrayList<>();
+ void probeIpc(){
+ output.append("\n=== FYT IPC binder discovery ===\n");
+ for(String name:new String[]{"app.ModuleService","app.ToolkitService"}){
+ ServiceConnection conn=new ServiceConnection(){
+ public void onServiceConnected(ComponentName n,android.os.IBinder b){try{output.append(n.flattenToShortString()+" descriptor="+b.getInterfaceDescriptor()+" alive="+b.isBinderAlive()+"\n");}catch(Exception e){output.append(e+"\n");}}
+ public void onServiceDisconnected(ComponentName n){output.append(n+" disconnected\n");}
+ public void onNullBinding(ComponentName n){output.append(n+" null binder\n");}
+ };
+ try{Intent i=new Intent();i.setComponent(new ComponentName("com.syu.ms",name));boolean ok=bindService(i,conn,0);output.append(name+" bind="+ok+"\n");if(ok)ipcConnections.add(conn);}catch(Exception e){output.append(name+" "+e+"\n");}
+ }
+ }
  BroadcastReceiver receiver;
  void startMonitor(){
  IntentFilter f=new IntentFilter();
@@ -38,7 +51,7 @@ public class MainActivity extends Activity {
  try{if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_EXPORTED);else registerReceiver(receiver,f);output.append("\n=== FYT event monitor started ===\n");}catch(Exception e){receiver=null;output.append(e.toString());}
  }
  void stopMonitor(){if(receiver!=null){unregisterReceiver(receiver);receiver=null;output.append("\nMonitor stopped\n");}}
- @Override protected void onDestroy(){stopMonitor();super.onDestroy();}
+ @Override protected void onDestroy(){stopMonitor();for(ServiceConnection c:ipcConnections)try{unbindService(c);}catch(Exception ignored){}super.onDestroy();}
  @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=41||result!=RESULT_OK||data==null)return;android.net.Uri uri=data.getData();new Thread(()->{String msg;try(java.io.OutputStream raw=getContentResolver().openOutputStream(uri);java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(raw)){for(String pkg:new String[]{"com.syu.bt","com.syu.ms"}){ApplicationInfo ai=getPackageManager().getApplicationInfo(pkg,0);java.util.ArrayList<String> paths=new java.util.ArrayList<>();paths.add(ai.sourceDir);if(ai.splitSourceDirs!=null)java.util.Collections.addAll(paths,ai.splitSourceDirs);int idx=0;for(String p:paths){zip.putNextEntry(new java.util.zip.ZipEntry(pkg+"-"+(idx++)+".apk"));try(java.io.InputStream in=new java.io.FileInputStream(p)){byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1)zip.write(b,0,n);}zip.closeEntry();}}msg="System APK archive saved";}catch(Exception e){msg=e.toString();}final String m=msg;runOnUiThread(()->output.append("\n"+m+"\n"));}).start();}
  String inspectApi(){
  StringBuilder out=new StringBuilder("\n=== FYT API inventory ===\n");
