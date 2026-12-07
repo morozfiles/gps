@@ -13,7 +13,7 @@ import org.json.*;
 public final class MainActivity extends Activity {
  private android.content.SharedPreferences prefs;
  private LinearLayout root,details;
- private TextView mean,instant,status,telemetry,calStatus,history;
+ private TextView mean,instant,meanTitle,status,telemetry,calStatus,history;
  private EditText km,litres,reference,sessionLitres;
  private Button connect,stop;
  private boolean visible;
@@ -25,10 +25,10 @@ public final class MainActivity extends Activity {
  private TextView label(LinearLayout parent,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,6,0,6);parent.addView(t);return t;}
  private Button button(LinearLayout parent,String s){Button b=new Button(this);b.setText(s);parent.addView(b);return b;}
  private EditText number(LinearLayout parent,String hint){EditText e=new EditText(this);e.setHint(hint);e.setInputType(8194);e.setSingleLine(true);parent.addView(e);return e;}
- private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
+ private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.8",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.9",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
   history=label(details,"",16);
   button(details,"Сбросить пробег OBD").setOnClickListener(v->{if(ObdMonitorService.active||StagMonitorService.active){toast("Сначала отключите всё");return;}prefs.edit().remove("obd_m").remove("obd_gaps").apply();refresh();});
   button(details,"Очистить историю заправок").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Удалить историю заправок?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{prefs.edit().remove("fills").apply();refresh();}).show());
-  label(details,"Модель расхода предварительная. Средний за сеанс учитывает только совпадающие интервалы STAG и OBD; при пропусках отмечается как частичный. При остановке мгновенный расход скрывается.",14);
+  label(details,"До калибровки слева мгновенные л/100 км при свежей скорости, справа всегда л/ч по STAG. Знак ≈ обозначает грубую оценку. После калибровки слева средний за совпадающие интервалы STAG и OBD. Без скорости л/100 км недоступны. При остановке текущие показания скрываются.",14);
   refresh();
  }
  @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);}
@@ -90,27 +90,35 @@ public final class MainActivity extends Activity {
  private JSONArray fills(){try{return new JSONArray(prefs.getString("fills","[]"));}catch(Exception e){return new JSONArray();}}
  private void saveFill(){try{double k=value(km),l=value(litres);Decoder.average(l,k);if(k>100000||l>10000)throw new IllegalArgumentException();JSONArray a=fills();a.put(new JSONObject().put("km",k).put("l",l));prefs.edit().putString("fills",a.toString()).apply();km.setText("");litres.setText("");refresh();}catch(Exception e){toast("Проверьте пробег и литры");}}
  private void refresh(){
-  double c=num("coef",0);boolean calibrated=c>0&&Double.isFinite(c);
+  double saved=num("coef",0);boolean calibrated=FuelModel.calibrated(saved);double c=FuelModel.effectiveCoefficient(saved);
   long now=SystemClock.elapsedRealtime(),age=now-prefs.getLong("stag_at",0),obdAge=now-prefs.getLong("obd_at",0);
   boolean stag=StagMonitorService.active,obd=ObdMonitorService.active;
   double speed=num("obd_speed",Double.NaN),flow=FuelModel.lph(c,num("stag_rate",Double.NaN));
   boolean fresh=stag&&age>=0&&age<=3000&&prefs.getLong("stag_at",0)>0;
   boolean speedFresh=obd&&obdAge>=0&&obdAge<=3500&&Double.isFinite(speed)&&speed>=0&&speed<=250;
-  if(fresh&&Double.isFinite(flow))instant.setText(speedFresh&&speed>=3?fmt(flow*100/speed)+" л/100 км":fmt(flow)+" л/ч");else instant.setText("—");
+  if(fresh&&Double.isFinite(flow))instant.setText((calibrated?"":"≈ ")+fmt(flow)+" л/ч");else instant.setText("— л/ч");
   double distance=num("trip_metres",0),exposure=num("trip_exposure",0),uncovered=num("trip_uncovered",0);
   double tripMean=calibrated&&distance>=100?100000*exposure*c/distance:Double.NaN;
   JSONArray a=fills();double k=0,l=0;StringBuilder h=new StringBuilder("История заправок\n");
   for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o==null)continue;double x=o.optDouble("km"),y=o.optDouble("l");if(!Double.isFinite(x)||!Double.isFinite(y)||x<=0||y<0)continue;k+=x;l+=y;if(i>=a.length()-10)h.append(fmt(x)).append(" км / ").append(fmt(y)).append(" л = ").append(fmt(Decoder.average(y,x))).append(" л/100 км\n");}
   String meanLabel;
-  if(Double.isFinite(tripMean)){mean.setText(fmt(tripMean)+" л/100 км");meanLabel=uncovered>1?"Средний: частичный расчёт":"Средний: расчёт за сеанс";}
-  else if(k>0){mean.setText(fmt(Decoder.average(l,k))+" л/100 км");meanLabel="Средний: по заправкам";}
-  else{mean.setText("— л/100 км");meanLabel=calibrated?"Средний: нужен пробег":"Требуется калибровка";}
+  if(!calibrated){
+   meanTitle.setText("МГНОВЕННЫЙ • ОЦЕНКА");
+   double per100=fresh&&speedFresh?FuelModel.instantPer100(flow,speed):Double.NaN;
+   mean.setText(Double.isFinite(per100)?"≈ "+fmt(per100)+" л/100 км":"— л/100 км");
+   meanLabel=Double.isFinite(per100)?"До калибровки: мгновенная оценка":!fresh?"До калибровки: ожидание STAG":"До калибровки: нужна скорость от 3 км/ч";
+  }else{
+   meanTitle.setText("СРЕДНИЙ РАСХОД");
+   if(Double.isFinite(tripMean)){mean.setText(fmt(tripMean)+" л/100 км");meanLabel=uncovered>1?"Средний: частичный расчёт":"Средний: расчёт за сеанс";}
+   else if(k>0){mean.setText(fmt(Decoder.average(l,k))+" л/100 км");meanLabel="Средний: по заправкам";}
+   else{mean.setText("— л/100 км");meanLabel="Средний: нужен пробег";}
+  }
   String ss=prefs.getString("stag_state","STAG выключен");
   if(stag&&!fresh&&prefs.getLong("stag_at",0)>0)ss+=" • данные устарели";
   String os=obd?prefs.getString("obd_state","OBD подключение"):"OBD выключен";
   status.setText(ss+"\n"+os+(speedFresh?" • "+fmt(speed)+" км/ч":"")+"\n"+meanLabel+" • учтено "+fmt(distance/1000)+" км");
   telemetry.setText(prefs.getString("stag_latest","Нет кадров")+"\nКадров: "+prefs.getInt("stag_frames",0)+" • учтено STAG: "+fmt(num("stag_seconds",0))+" с\nПропуски STAG: "+fmt(num("stag_gaps",0))+" с • несовпадение STAG/OBD: "+fmt(uncovered)+" с\nПробег OBD: "+fmt(num("obd_m",0)/1000)+" км");
-  calStatus.setText(calibrated?"Коэффициент сохранён • расчётные литры за сеанс: "+fmt(c*num("stag_exposure",0)):"Калибровка не задана — расчётные литры не отображаются");
+  calStatus.setText(calibrated?"Коэффициент сохранён • расчётные литры за сеанс: "+fmt(c*num("stag_exposure",0)):"До калибровки: грубая оценка ≈. Допущения: жиклёр 2,3 мм, давление 1 бар, 70,5 норм. л/мин, 0,01 мс/ед., отношение объёмов 0,004. Реальный расход может существенно отличаться.");
   history.setText(h.toString());
  }
  @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==2&&result==RESULT_OK&&data!=null&&data.getData()!=null){try(InputStream in=openFileInput(StagMonitorService.JOURNAL);OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);toast("Журнал сохранён");}catch(Exception e){toast("Не удалось сохранить журнал");}}}
