@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.15",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.16",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
   label(details,"До калибровки слева мгновенные л/100 км при свежей скорости, справа всегда л/ч по STAG. Используется сохранённая конфигурация расхода STAG. После калибровки слева средний за совпадающие интервалы STAG и выбранной скорости. При отсутствии скорости — л/ч либо последний средний. Скорости выше 180 км/ч не учитываются. При остановке текущие показания скрываются.",14);
   refresh();
  }
- @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);}
+ @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);restoreRequested();}
  @Override protected void onStop(){visible=false;ui.removeCallbacks(refreshTask);super.onStop();}
  private void configureBar(){
   LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(22,8,22,8);
@@ -87,7 +87,7 @@ public final class MainActivity extends Activity {
    new AlertDialog.Builder(this).setTitle("Автоматический резерв OBD").setMessage("При запуске навигатора Vgate освобождается. Свежая скорость навигатора имеет приоритет, GPS служит резервом. Vgate используется только при отсутствии GPS и остановленном навигаторе. Если MAC неизвестен, оставьте поле пустым — STAG и GPS продолжат работать.").setView(mac).setNegativeButton("Отмена",null).setPositiveButton("Далее",(x,y)->{String a=mac.getText().toString().trim().toUpperCase(Locale.ROOT);if(!a.isEmpty()&&!BluetoothAdapter.checkBluetoothAddress(a)){toast("Неверный MAC");return;}prefs.edit().putString("direct_mac",a).apply();confirm(1,a);}).show();
   }).show();
  }
- private void confirm(int mode,String mac){new AlertDialog.Builder(this).setTitle("Фоновый STAG").setMessage("Первое включение новой версии выполните на стоянке. Не запускайте параллельно диагностику STAG в Remote Agent. Чтение продолжится при сворачивании; при потере связи или изменении USB оно остановится. Освобождение второго Bluetooth ещё не проверено на этой версии.").setNegativeButton("Отмена",null).setPositiveButton("Подключить",(d,w)->requestStart(mode,mac)).show();}
+ private void confirm(int mode,String mac){new AlertDialog.Builder(this).setTitle("Фоновый STAG").setMessage("Первое включение новой версии выполните на стоянке. Не запускайте параллельно диагностику STAG в Remote Agent. Чтение продолжится при сворачивании; при сне оно приостанавливается, после пробуждения восстанавливается. При потере связи возможны ограниченные повторные попытки. Освобождение второго Bluetooth ещё не проверено на этой версии.").setNegativeButton("Отмена",null).setPositiveButton("Подключить",(d,w)->requestStart(mode,mac)).show();}
  private void requestStart(int mode,String mac){
   ArrayList<String> permissions=new ArrayList<>();
   if(checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED)permissions.add("android.permission.POST_NOTIFICATIONS");
@@ -97,12 +97,20 @@ public final class MainActivity extends Activity {
   startMode(mode,mac);
  }
  @Override public void onRequestPermissionsResult(int request,String[] p,int[] results){super.onRequestPermissionsResult(request,p,results);if(request!=51)return;int mode=pendingMode;String mac=pendingMac;pendingMode=-1;pendingMac=null;for(int r:results)if(r!=PackageManager.PERMISSION_GRANTED){toast("Часть источников недоступна: разрешения не предоставлены");break;}if(mode>=0&&visible)startMode(mode,mac);}
+ private void restoreRequested(){
+  if(!prefs.getBoolean("resume_requested",false))return;
+  try{
+   if(prefs.getBoolean("resume_speed",false)&&!ObdMonitorService.active)startForegroundService(new Intent(this,ObdMonitorService.class));
+   if(!StagMonitorService.active)startForegroundService(new Intent(this,StagMonitorService.class).putExtra("restore",true));
+  }catch(Exception e){toast("Восстановление: "+e.getClass().getSimpleName());}
+ }
  private void startMode(int mode,String mac){
+  prefs.edit().putBoolean("resume_requested",true).putBoolean("resume_speed",mode!=2).commit();
   try{if(mode!=2&&!ObdMonitorService.active){Intent i=new Intent(this,ObdMonitorService.class);if(mode==1)i.putExtra("direct_address",mac);startForegroundService(i);}
    startForegroundService(new Intent(this,StagMonitorService.class));status.setText("Подключение...");
   }catch(Exception e){toast("Не удалось запустить: "+e.getClass().getSimpleName());}
  }
- private void stopAll(){if(StagMonitorService.active)startService(new Intent(this,StagMonitorService.class).setAction(StagMonitorService.STOP));stopService(new Intent(this,ObdMonitorService.class));instant.setText("—");status.setText("Остановка соединений...");}
+ private void stopAll(){prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).commit();if(StagMonitorService.active)startService(new Intent(this,StagMonitorService.class).setAction(StagMonitorService.STOP));stopService(new Intent(this,ObdMonitorService.class));instant.setText("—");status.setText("Остановка соединений...");}
  private double num(String key,double def){return Double.longBitsToDouble(prefs.getLong(key,Double.doubleToLongBits(def)));}
  private double value(EditText e){double x=Double.parseDouble(e.getText().toString().trim().replace(',','.'));if(!Double.isFinite(x))throw new IllegalArgumentException();return x;}
  private String fmt(double x){return String.format(Locale.forLanguageTag("ru"),"%.2f",x);}

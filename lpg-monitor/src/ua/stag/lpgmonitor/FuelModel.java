@@ -26,6 +26,7 @@ final class FuelModel {
  static final Pattern CLOCK=Pattern.compile("^LIVE_OK [0-9]+ uptime=([0-9]+(?:\\.[0-9]+)?)$");
  static final class Accumulator{
   final Total total=new Total();double previousTime=Double.NaN,previousRate=Double.NaN;int previousMode=-1;
+  void discontinuity(){previousTime=Double.NaN;previousRate=Double.NaN;previousMode=-1;total.gapSeconds+=2;}
   void add(Decoder.Sample s,double time){
    double r=rate(s);total.frames++;
    if(Double.isFinite(previousTime)&&Double.isFinite(time)){

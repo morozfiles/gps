@@ -15,6 +15,9 @@ public final class ObdMonitorService extends Service {
  private DirectObd direct;private String directAddress;private long nextDirect;
  private HandlerThread thread;private Handler worker;private volatile boolean running;
  private LocationManager lm;private SpeedMux.Sample gps;
+ private boolean asleep;private long sleepClock=-1;
+ private boolean interactive(){PowerManager pm=getSystemService(PowerManager.class);return pm!=null&&pm.isInteractive();}
+ private void restartGps(){if(lm==null)return;try{lm.removeUpdates(listener);lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,500L,0f,listener,thread.getLooper());}catch(Exception ignored){}}
  private static final Uri URI=Uri.parse("content://ua.obdgps.nav.fyt7870.lpg/obd");
  private static final String CHANNEL="lpg_obd",NAV_PACKAGE="ua.obdgps.nav.fyt7870";
  public static volatile boolean active;
@@ -70,6 +73,14 @@ public final class ObdMonitorService extends Service {
  private final Runnable poll=new Runnable(){public void run(){
   if(!running)return;
   long now=SystemClock.elapsedRealtime();
+  long clock=now-SystemClock.uptimeMillis();
+  if(!interactive()){
+   if(!asleep){closeDirect();gps=null;tracker.accept(null,now);asleep=true;if(lm!=null)try{lm.removeUpdates(listener);}catch(Exception ignored){}}
+   getSharedPreferences("lpg",0).edit().putString("obd_state","Сон магнитолы").putInt("speed_source",0).remove("obd_at").apply();
+   sleepClock=clock;worker.postDelayed(this,1000);return;
+  }
+  if(asleep||ResumePolicy.slept(sleepClock,clock)){asleep=false;gps=null;closeDirect();tracker.accept(null,now);navState=SpeedMux.UNKNOWN;navChecked=0;restartGps();}
+  sleepClock=clock;
   SpeedMux.Sample g=gps,n=null,d=null;
   boolean gpsGood=g!=null&&g.valid(now);
   // Check navigator even with a healthy GPS fix, not only during GPS outages.
@@ -112,8 +123,9 @@ public final class ObdMonitorService extends Service {
  }};
  @Override public void onCreate(){super.onCreate();getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"LPG • источники скорости",NotificationManager.IMPORTANCE_LOW));}
  @Override public int onStartCommand(Intent i,int flags,int id){
-  if(i!=null&&"STOP".equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
-  if(running)return START_NOT_STICKY;
+  if(i!=null&&"STOP".equals(i.getAction())){getSharedPreferences("lpg",0).edit().putBoolean("resume_speed",false).commit();stopSelf();return START_NOT_STICKY;}
+  if(!getSharedPreferences("lpg",0).getBoolean("resume_requested",false)||!getSharedPreferences("lpg",0).getBoolean("resume_speed",false)){stopSelf();return START_NOT_STICKY;}
+  if(running)return START_STICKY;
   android.content.SharedPreferences p=getSharedPreferences("lpg",0);
   directAddress=i==null?p.getString("direct_mac",""):i.getStringExtra("direct_address");
   if(directAddress==null)directAddress=p.getString("direct_mac","");
@@ -127,7 +139,7 @@ public final class ObdMonitorService extends Service {
   tracker.gaps=p.getLong("obd_gaps",0);if(tracker.distance>0)tracker.gaps++;
   running=true;active=true;thread=new HandlerThread("LPG-speed");thread.start();worker=new Handler(thread.getLooper());
   if(permission)try{lm=getSystemService(LocationManager.class);if(lm!=null)lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,500L,0f,listener,thread.getLooper());}catch(Exception ignored){}
-  worker.post(poll);return START_NOT_STICKY;
+  worker.post(poll);return START_STICKY;
  }
  @Override public void onDestroy(){running=false;active=false;if(lm!=null)try{lm.removeUpdates(listener);}catch(Exception ignored){}if(navProbe!=null)navProbe.destroy();if(worker!=null){worker.removeCallbacksAndMessages(null);worker.post(this::closeDirect);}if(thread!=null)thread.quitSafely();getSharedPreferences("lpg",0).edit().putString("obd_state","Запись пробега остановлена").putInt("speed_source",0).remove("obd_at").apply();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent i){return null;}

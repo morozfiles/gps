@@ -8,13 +8,15 @@ boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ] || exit 1
 lock=/data/local/tmp/fyt-remote-$boot
 (umask 077; mkdir "$lock") || { echo SESSION_LOCKED >&2; exit 1; }
-job=; capture=; clean=0; opened=0
+job=; capture=; clean=0; opened=0; confirmed=0
 cleanup(){
  if [ "$opened" = 1 ]; then exec 4>&-; fi
  [ -z "$job" ] || { kill "$job" 2>/dev/null; wait "$job" 2>/dev/null; }
  [ -z "$capture" ] || { kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; }
  rm -f "$lock/input" "$lock/log"
- if [ "$clean" = 1 ]; then rmdir "$lock"; fi
+ if [ "$clean" = 1 ] || [ "$confirmed" = 1 ]; then
+  if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then rmdir "$lock"; fi
+ fi
  echo LOCAL_BRIDGE_CLOSED_REMOTE_RELEASE_UNVERIFIED >&2
 }
 trap cleanup EXIT
