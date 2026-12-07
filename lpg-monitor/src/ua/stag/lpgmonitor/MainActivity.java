@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.13",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.14",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
   stop=new Button(this);stop.setText("Отключить всё");buttons.addView(stop,new LinearLayout.LayoutParams(0,-2,1));stop.setOnClickListener(v->stopAll());
   button(root,"Калибровка и настройки").setOnClickListener(v->details.setVisibility(details.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
   details=new LinearLayout(this);details.setOrientation(1);details.setVisibility(View.GONE);root.addView(details);
+  button(details,"Расход в верхней панели").setOnClickListener(v->configureBar());
   telemetry=label(details,"Нет телеметрии",17);
   button(details,"Сохранить журнал STAG").setOnClickListener(v->{if(StagMonitorService.active){toast("Сначала остановите STAG");return;}if(!getFileStreamPath(StagMonitorService.JOURNAL).exists()){toast("Нет журнала");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"STAG-telemetry.txt");startActivityForResult(i,2);});
   label(details,"Калибровка расхода STAG",22).setTextColor(GREEN);
@@ -60,6 +61,23 @@ public final class MainActivity extends Activity {
  }
  @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);}
  @Override protected void onStop(){visible=false;ui.removeCallbacks(refreshTask);super.onStop();}
+ private void configureBar(){
+  LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(22,8,22,8);
+  CheckBox enabled=new CheckBox(this);enabled.setText("Показывать расход в верхней панели");enabled.setChecked(prefs.getBoolean("bar_enabled",false));panel.addView(enabled);
+  Spinner mode=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Авто: л/100 км или л/ч","Только л/ч","Оба показания"});mode.setAdapter(choices);mode.setSelection(Math.max(0,Math.min(2,prefs.getInt("bar_mode",0))));panel.addView(mode);
+  SeekBar x=barSlider(panel,"Положение по горизонтали",850,prefs.getInt("bar_x",185),0);
+  SeekBar y=barSlider(panel,"Высота (центр текста)",140,prefs.getInt("bar_y",38),10);
+  SeekBar font=barSlider(panel,"Размер шрифта",53,prefs.getInt("bar_font",28),12);
+  label(panel,"Надпись без фона и без перехвата касаний. Для отображения над системной строкой включите службу STAG — верхняя панель в специальных возможностях Android. Служба не читает экран. Пример исчезнет через 30 секунд.",14);
+  Runnable save=()->prefs.edit().putBoolean("bar_enabled",enabled.isChecked()).putInt("bar_mode",mode.getSelectedItemPosition()).putInt("bar_x",x.getProgress()).putInt("bar_y",y.getProgress()+10).putInt("bar_font",font.getProgress()+12).apply();
+  ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+  new AlertDialog.Builder(this).setTitle("Верхняя панель").setView(scroll).setNegativeButton("Отмена",null)
+   .setNeutralButton("Разрешение",(d,w)->{save.run();try{startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));}catch(Exception e){toast("Откройте специальные возможности в настройках Android");}})
+   .setPositiveButton("Сохранить / пример",(d,w)->{save.run();if(enabled.isChecked()){prefs.edit().putLong("bar_preview_until",SystemClock.elapsedRealtime()+30000).apply();if(!FuelBarService.connected)toast("Включите службу STAG — верхняя панель в специальных возможностях");}else prefs.edit().remove("bar_preview_until").apply();}).show();
+ }
+ private SeekBar barSlider(LinearLayout panel,String title,int max,int value,int min){
+  label(panel,title,15);SeekBar bar=new SeekBar(this);bar.setMax(max);bar.setProgress(Math.max(0,Math.min(max,value-min)));panel.addView(bar);return bar;
+ }
  private void choose(){
   if(StagMonitorService.active){toast("STAG уже работает; сначала отключите всё");return;}
   new AlertDialog.Builder(this).setTitle("Подключить").setItems(new String[]{"Автоматически: навигатор → GPS → Vgate","Только STAG (л/ч)"},(d,i)->{

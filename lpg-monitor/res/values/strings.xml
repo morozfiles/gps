@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources><string name="fuel_bar_description">Выводит только собственные показания расхода STAG в верхней панели. Не читает экран, не обрабатывает нажатия и не управляет другими приложениями.</string></resources>
