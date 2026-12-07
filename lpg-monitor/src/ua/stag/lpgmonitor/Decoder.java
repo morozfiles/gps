@@ -5,8 +5,8 @@ final class Decoder {
  static final Pattern FRAME=Pattern.compile("^FRAME cmd=94 len=109 CHECKSUM_OK hex=([0-9A-Fa-f]{218})$",Pattern.MULTILINE);
  static long u(byte[] f,int o,int n){long v=0;for(int i=0;i<n;i++)v=(v<<8)|(f[o+i]&255);return v;}
  static final class Sample {
-  final int rpm,mode; final long[] petrol=new long[4],gas=new long[4],counters=new long[3];
-  Sample(byte[] f){rpm=(int)u(f,16,2);mode=(int)u(f,21,1);for(int i=0;i<4;i++){petrol[i]=u(f,26+i*4,4);gas[i]=u(f,58+i*4,4);}for(int i=0;i<3;i++)counters[i]=u(f,89+i*4,4);}
+  final int rpm,mode; final long gcInstant; final long[] petrol=new long[4],gas=new long[4],counters=new long[3];
+  Sample(byte[] f){gcInstant=(int)u(f,101,4);rpm=(int)u(f,16,2);mode=(int)u(f,21,1);for(int i=0;i<4;i++){petrol[i]=u(f,26+i*4,4);gas[i]=u(f,58+i*4,4);}for(int i=0;i<3;i++)counters[i]=u(f,89+i*4,4);}
  }
  static Sample frame(String hex){
   if(hex.length()!=218)throw new IllegalArgumentException("Длина кадра");
