@@ -12,7 +12,7 @@ final class FuelModel {
  static boolean calibrated(double c){return Double.isFinite(c)&&c>0;}
  static double effectiveCoefficient(double c){return calibrated(c)?c:DEFAULT_COEFFICIENT;}
  static double instantPer100(double lph,double kmh){
-  return Double.isFinite(lph)&&lph>=0&&Double.isFinite(kmh)&&kmh>=3&&kmh<=250?100*lph/kmh:Double.NaN;
+  return Double.isFinite(lph)&&lph>=0&&Double.isFinite(kmh)&&kmh>=5&&kmh<=180?100*lph/kmh:Double.NaN;
  }
  static double rate(Decoder.Sample s){
   // Use native GC instant time directly, not injector duration or RPM.

@@ -13,6 +13,7 @@ final class DirectObd {
  private boolean closed=true;private int step,miss;private String pending;private long requestId;private final StringBuilder buffer=new StringBuilder();
  private double speed=Double.NaN,metres;private long stamp,gaps;private String state="OBD не подключён";private final String epoch=UUID.randomUUID().toString();
  DirectObd(Context c,Handler handler){ctx=c;h=handler;}
+ boolean isClosed(){return closed;} long sampleTime(){return stamp;}
  String epoch(){return epoch;} double metres(){return metres;} long gaps(){return gaps;}
  double speed(){return !closed&&stamp>0&&SystemClock.elapsedRealtime()-stamp<=3500?speed:Double.NaN;}
  String state(){return state;}
@@ -55,7 +56,7 @@ final class DirectObd {
   Matcher m=Pattern.compile("(?<![0-9A-F])2F[ :]*([0-9A-F]{2})(?![0-9A-F])").matcher(reply);
   if(!error&&m.find()){
    double v=Integer.parseInt(m.group(1),16)*2.0;long now=SystemClock.elapsedRealtime();
-   if(v<=250){if(stamp>0&&now-stamp>0&&now-stamp<=3500)metres+=(speed+v)*0.5*(now-stamp)/3600.0;else if(stamp>0)gaps++;speed=v;stamp=now;miss=0;state="Vgate BLE • MUT 2F";}else error=true;
+   if(v<=180){if(stamp>0&&now-stamp>0&&now-stamp<=3500)metres+=(speed+v)*0.5*(now-stamp)/3600.0;else if(stamp>0)gaps++;speed=v;stamp=now;miss=0;state="Vgate BLE • MUT 2F";}else error=true;
   }else error=true;
   if(error){if(stamp>0)gaps++;stamp=0;speed=Double.NaN;if(++miss>=3){fail("Нет валидной скорости MUT");return;}}
   h.postDelayed(this::sendNext,600);

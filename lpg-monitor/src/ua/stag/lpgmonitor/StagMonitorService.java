@@ -78,7 +78,7 @@ public final class StagMonitorService extends Service {
     lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);model.add(s,now);
     double speed=Double.longBitsToDouble(prefs.getLong("obd_speed",Double.doubleToLongBits(Double.NaN)));
     long age=lastFrame-prefs.getLong("obd_at",0);
-    boolean obd=ObdMonitorService.active&&age>=0&&age<=3500&&Double.isFinite(speed)&&speed>=0&&speed<=250;
+    boolean obd=ObdMonitorService.active&&age>=0&&age<=3500&&Double.isFinite(speed)&&speed>=0&&speed<=180;
     trip.add(now,rate,s.mode,Double.longBitsToDouble(prefs.getLong("obd_m",0)),prefs.getLong("obd_gaps",0),obd);
     latest=(s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
     byte[] line=("LIVE_OK "+model.total.frames+" uptime="+String.format(Locale.ROOT,"%.3f",now)+"\nFRAME cmd=94 len=109 CHECKSUM_OK hex="+hex+"\n").getBytes(StandardCharsets.UTF_8);

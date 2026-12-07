@@ -13,7 +13,7 @@ final class TripFuel {
    double dt=t-lastTime;
    if(dt>0&&dt<=3&&valid&&lastValid&&lastMode==mode&&gaps==lastGaps&&m>=lastMetres){
     double dm=m-lastMetres;
-    if(dm<=250.0/3.6*(dt+3)){exposure+=(lastRate+rate)*dt*0.5;metres+=dm;seconds+=dt;}
+    if(dm<=180.0/3.6*(dt+3)){exposure+=(lastRate+rate)*dt*0.5;metres+=dm;seconds+=dt;}
     else uncovered+=dt;
    }else if(dt>0)uncovered+=dt;
   }

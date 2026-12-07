@@ -1,56 +1,125 @@
 package ua.stag.lpgmonitor;
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.database.Cursor;
+import android.location.*;
 import android.net.Uri;
 import android.os.*;
+import java.io.*;
+import java.util.concurrent.TimeUnit;
+
 public final class ObdMonitorService extends Service {
- private final ObdDistance tracker=new ObdDistance();
- private DirectObd direct;
- private String directAddress;
+ private final SpeedMux tracker=new SpeedMux();
+ private DirectObd direct;private String directAddress;private long nextDirect;
  private HandlerThread thread;private Handler worker;private volatile boolean running;
+ private LocationManager lm;private SpeedMux.Sample gps;
  private static final Uri URI=Uri.parse("content://ua.obdgps.nav.fyt7870.lpg/obd");
- private static final String CHANNEL="lpg_obd";
+ private static final String CHANNEL="lpg_obd",NAV_PACKAGE="ua.obdgps.nav.fyt7870";
  public static volatile boolean active;
+ private volatile int navState=SpeedMux.UNKNOWN;
+ private volatile long navChecked;private volatile boolean navCheckRunning;
+ private volatile java.lang.Process navProbe;
+ private final LocationListener listener=new LocationListener(){
+  @Override public void onLocationChanged(Location l){
+   double speed=l.getSpeed()*3.6;
+   boolean good=l.hasSpeed()&&SpeedMux.speedOK(speed)&&(!l.hasSpeedAccuracy()||l.getSpeedAccuracyMetersPerSecond()<=5);
+   gps=good?new SpeedMux.Sample(SpeedMux.GPS,"gps",speed,l.getElapsedRealtimeNanos()/1000000L):null;
+  }
+  @Override public void onProviderDisabled(String provider){gps=null;}
+  @Override public void onProviderEnabled(String provider){}
+  @Override public void onStatusChanged(String provider,int status,Bundle extras){}
+ };
+ // Android 13 restricts other-app service inspection. The existing FYT root permission
+ // allows a read-only activity-manager check, without starting the navigator's provider.
+ // If the check fails, do not try to claim the OBD adapter.
+ private void checkNav(long now){
+  if(navCheckRunning||now-navChecked<1600)return;
+  navCheckRunning=true;
+  new Thread(()->{
+   int result=SpeedMux.UNKNOWN;
+   java.lang.Process p=null;
+   try{
+    String cmd="dumpsys activity services "+NAV_PACKAGE+"; echo LPG_ACTIVITY_SPLIT; dumpsys activity activities";
+    p=new ProcessBuilder("su","-c",cmd).redirectErrorStream(true).start();navProbe=p;
+    final java.lang.Process proc=p;final ByteArrayOutputStream out=new ByteArrayOutputStream();
+    Thread drain=new Thread(()->{try(InputStream in=proc.getInputStream()){byte[] buf=new byte[2048];int n;while((n=in.read(buf))!=-1){if(out.size()+n>2000000)break;out.write(buf,0,n);}}catch(IOException ignored){}},"LPG-nav-status-read");
+    drain.start();
+    if(p.waitFor(1800,TimeUnit.MILLISECONDS)&&p.exitValue()==0){
+     drain.join(250);
+     String s=out.toString("UTF-8");int split=s.indexOf("LPG_ACTIVITY_SPLIT");
+     if(split>=0&&s.contains("ACTIVITY MANAGER SERVICES")&&s.contains("ACTIVITY MANAGER ACTIVITIES")){
+      boolean found=false;
+      for(String line:s.split("\\r?\\n")){
+       if(line.contains(NAV_PACKAGE)&&(line.contains("ServiceRecord")&&line.contains("NavService")||line.contains("mResumedActivity")||line.contains("topResumedActivity")||line.contains("ResumedActivity"))){found=true;break;}
+      }
+      result=found?SpeedMux.ACTIVE:SpeedMux.INACTIVE;
+     }
+    }
+   }catch(Exception ignored){}finally{
+    if(p!=null&&p.isAlive())p.destroyForcibly();navProbe=null;
+    navState=result;navChecked=SystemClock.elapsedRealtime();navCheckRunning=false;
+   }
+  },"LPG-nav-status").start();
+ }
+ private void closeDirect(){if(direct!=null){direct.close();direct=null;}nextDirect=0;}
  private final Runnable poll=new Runnable(){public void run(){
   if(!running)return;
-  String state="Навигатор недоступен • OBD не занят расходомером";double speed=Double.NaN;boolean navValid=false;
-  try(Cursor c=getContentResolver().query(URI,null,null,null,null)){
-   if(c!=null&&c.moveToFirst()){
-    long stamp=c.getLong(c.getColumnIndexOrThrow("sample_elapsed_ms"));
-    long age=SystemClock.elapsedRealtime()-stamp;
-    boolean valid=c.getInt(c.getColumnIndexOrThrow("valid"))==1&&age>=0&&age<=3500;
-    if(valid)speed=c.getDouble(c.getColumnIndexOrThrow("speed_kmh"));
-    valid=valid&&Double.isFinite(speed)&&speed>=0&&speed<=250;
-    if(valid){navValid=true;if(direct!=null){direct.close();direct=null;}directAddress=null;tracker.accept(c.getString(c.getColumnIndexOrThrow("epoch")),true,c.getDouble(c.getColumnIndexOrThrow("distance_m")),c.getLong(c.getColumnIndexOrThrow("discontinuities")));
-     state="OBD навигатора • данные актуальны";
-    }else {state="OBD навигатора • нет свежей скорости";speed=Double.NaN;}
+  long now=SystemClock.elapsedRealtime();
+  SpeedMux.Sample g=gps,n=null,d=null;
+  boolean gpsGood=g!=null&&g.valid(now);
+  int nav=now-navChecked<=3500&&navChecked>0?navState:SpeedMux.UNKNOWN;
+  String state="Нет достоверной скорости";
+  if(gpsGood){closeDirect();state="GPS / GNSS";}
+  else{
+   checkNav(now);
+   if(nav!=SpeedMux.INACTIVE){
+    try(Cursor c=getContentResolver().query(URI,null,null,null,null)){
+     if(c!=null&&c.moveToFirst()){
+      long stamp=c.getLong(c.getColumnIndexOrThrow("sample_elapsed_ms"));
+      if(c.getInt(c.getColumnIndexOrThrow("valid"))==1&&!c.isNull(c.getColumnIndexOrThrow("speed_kmh"))){
+       SpeedMux.Sample candidate=new SpeedMux.Sample(SpeedMux.NAV,c.getString(c.getColumnIndexOrThrow("epoch")),c.getDouble(c.getColumnIndexOrThrow("speed_kmh")),stamp);
+       if(candidate.valid(now))n=candidate;
+      }
+     }
+    }catch(Exception ignored){}
    }
-  }catch(Exception e){}
-  if(!navValid){
-   if(direct==null&&directAddress!=null){direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress);directAddress=null;}
-   if(direct!=null){speed=direct.speed();state=direct.state();if(Double.isFinite(speed))tracker.accept(direct.epoch(),true,direct.metres(),direct.gaps());else tracker.lost();}else tracker.lost();
+   if(n!=null){closeDirect();state="OBD нашего навигатора";}
+   else if(!SpeedMux.mayOpenObd(now,g,n,nav)){
+    closeDirect();state=nav==SpeedMux.ACTIVE?"Навигатор работает • ожидаем скорость":"Проверяем состояние навигатора • OBD не перехватываем";
+   }else if(directAddress!=null&&!directAddress.isEmpty()){
+    if(direct!=null&&direct.isClosed()){state=direct.state();direct=null;nextDirect=now+12000;}
+    if(direct==null&&now>=nextDirect){direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress);nextDirect=now+12000;}
+    if(direct!=null){state=direct.state();double v=direct.speed();if(SpeedMux.speedOK(v))d=new SpeedMux.Sample(SpeedMux.OBD,direct.epoch(),v,direct.sampleTime());}
+   }else state="Нет GPS/навигатора • не задан MAC Vgate";
   }
+  now=SystemClock.elapsedRealtime();
+  SpeedMux.Sample chosen=SpeedMux.choose(now,g,n,d,nav);
+  tracker.accept(chosen,now);
   if(!running)return;
-  getSharedPreferences("lpg",0).edit().putLong("obd_m",Double.doubleToLongBits(tracker.distance)).putLong("obd_gaps",tracker.gaps).putString("obd_state",state).putLong("obd_speed",Double.doubleToLongBits(speed)).putLong("obd_at",SystemClock.elapsedRealtime()).apply();
-  worker.postDelayed(this,1000);
+  getSharedPreferences("lpg",0).edit().putLong("obd_m",Double.doubleToLongBits(tracker.distance)).putLong("obd_gaps",tracker.gaps).putString("obd_state",state).putInt("speed_source",chosen==null?0:chosen.source).putLong("obd_speed",Double.doubleToLongBits(chosen==null?Double.NaN:chosen.speed)).putLong("obd_at",chosen==null?0:chosen.at).apply();
+  worker.postDelayed(this,500);
  }};
- @Override public void onCreate(){super.onCreate();NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Пробег LPG (OBD навигатора)",NotificationManager.IMPORTANCE_LOW));}
+ @Override public void onCreate(){super.onCreate();getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"LPG • источники скорости",NotificationManager.IMPORTANCE_LOW));}
  @Override public int onStartCommand(Intent i,int flags,int id){
   if(i!=null&&"STOP".equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
   if(running)return START_NOT_STICKY;
-  directAddress=i==null?null:i.getStringExtra("direct_address");
+  android.content.SharedPreferences p=getSharedPreferences("lpg",0);
+  directAddress=i==null?p.getString("direct_mac",""):i.getStringExtra("direct_address");
+  if(directAddress==null)directAddress=p.getString("direct_mac","");
   Intent stop=new Intent(this,ObdMonitorService.class).setAction("STOP");
   PendingIntent pi=PendingIntent.getService(this,1,stop,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-  Intent open=new Intent(this,MainActivity.class);
-  PendingIntent po=PendingIntent.getActivity(this,2,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-  Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("LPG • пробег от навигатора").setContentText("OBD навигатора или выбранный Vgate BLE").setContentIntent(po).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",pi).build()).build();
-  startForeground(51,n);
-  android.content.SharedPreferences p=getSharedPreferences("lpg",0);
+  PendingIntent po=PendingIntent.getActivity(this,2,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+  Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("LPG • скорость и пробег").setContentText("GPS → навигатор → Vgate").setContentIntent(po).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",pi).build()).build();
+  boolean permission=checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
+  startForeground(51,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC|(permission?ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION:0));
   tracker.distance=Double.longBitsToDouble(p.getLong("obd_m",Double.doubleToLongBits(0)));
   tracker.gaps=p.getLong("obd_gaps",0);if(tracker.distance>0)tracker.gaps++;
-  running=true;active=true;thread=new HandlerThread("LPG-OBD");thread.start();worker=new Handler(thread.getLooper());worker.post(poll);return START_NOT_STICKY;
+  running=true;active=true;thread=new HandlerThread("LPG-speed");thread.start();worker=new Handler(thread.getLooper());
+  if(permission)try{lm=getSystemService(LocationManager.class);if(lm!=null)lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,500L,0f,listener,thread.getLooper());}catch(Exception ignored){}
+  worker.post(poll);return START_NOT_STICKY;
  }
- @Override public void onDestroy(){running=false;active=false;if(worker!=null){worker.removeCallbacksAndMessages(null);worker.post(()->{if(direct!=null){direct.close();direct=null;}});}if(thread!=null)thread.quitSafely();getSharedPreferences("lpg",0).edit().putString("obd_state","Запись пробега остановлена").remove("obd_at").apply();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){running=false;active=false;if(lm!=null)try{lm.removeUpdates(listener);}catch(Exception ignored){}if(navProbe!=null)navProbe.destroy();if(worker!=null){worker.removeCallbacksAndMessages(null);worker.post(this::closeDirect);}if(thread!=null)thread.quitSafely();getSharedPreferences("lpg",0).edit().putString("obd_state","Запись пробега остановлена").putInt("speed_source",0).remove("obd_at").apply();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent i){return null;}
 }
