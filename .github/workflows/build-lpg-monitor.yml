@@ -1,0 +1,76 @@
+name: Build LPG Monitor standalone
+on:
+  push:
+    branches: [fyt-obd-share]
+    paths: ['.github/workflows/build-lpg-monitor.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Prepare permanent APK signing key
+        env:
+          OBDGPS_KEYSTORE_B64: ${{ secrets.OBDGPS_KEYSTORE_B64 }}
+          OBDGPS_SIGNING_PASSWORD: ${{ secrets.OBDGPS_SIGNING_PASSWORD }}
+        shell: bash
+        run: |
+          # Never produce an APK artifact signed with an ephemeral debug key.
+          # An APK without the stable signer cannot update the installed app
+          # while preserving private ML training, maps and user settings.
+          if [ -z "$OBDGPS_KEYSTORE_B64" ] || [ -z "$OBDGPS_SIGNING_PASSWORD" ]; then
+            echo "::error title=Permanent APK signing required::Add BOTH OBDGPS_KEYSTORE_B64 and OBDGPS_SIGNING_PASSWORD in GitHub Settings > Secrets and variables > Actions. Unsigned-by-stable-key APK publishing is disabled to protect installed app data."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$OBDGPS_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/obdgps-signing.p12"
+          test -s "$RUNNER_TEMP/obdgps-signing.p12"
+          echo "OBDGPS_SIGNING_STORE_FILE=$RUNNER_TEMP/obdgps-signing.p12" >> "$GITHUB_ENV"
+          echo "PERMANENT_SIGNING=true" >> "$GITHUB_ENV"
+          echo "Permanent APK signing key loaded from GitHub Actions secrets."
+      - name: Unit test and build LPG companion with the same permanent signing identity
+        shell: bash
+        env:
+          OBDGPS_SIGNING_PASSWORD: ${{ secrets.OBDGPS_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          tools="$sdk/build-tools/36.0.0"
+          android="$sdk/platforms/android-36/android.jar"
+          mkdir -p lpg-out/unit lpg-out/classes lpg-out/dex
+          bash -n lpg-monitor/assets/stag-read.sh
+          javac -encoding UTF-8 -d lpg-out/unit lpg-monitor/src/ua/stag/lpgmonitor/{Decoder,FuelModel,ObdDistance}.java lpg-monitor/test/*.java
+          java -cp lpg-out/unit ua.stag.lpgmonitor.DecoderTest lpg-monitor/assets/sample.txt
+          java -cp lpg-out/unit ua.stag.lpgmonitor.FuelModelTest lpg-monitor/assets/sample.txt
+          java -cp lpg-out/unit ua.stag.lpgmonitor.ObdDistanceTest
+          javac -encoding UTF-8 -source 8 -target 8 -cp "$android" -d lpg-out/classes lpg-monitor/src/ua/stag/lpgmonitor/*.java
+          jar cf lpg-out/classes.jar -C lpg-out/classes .
+          "$tools/d8" --lib "$android" --min-api 26 --output lpg-out/dex lpg-out/classes.jar
+          "$tools/aapt2" link -I "$android" --manifest lpg-monitor/AndroidManifest.xml -A lpg-monitor/assets -o lpg-out/unsigned.apk
+          (cd lpg-out/dex && zip -q ../unsigned.apk classes.dex)
+          "$tools/zipalign" -f 4 lpg-out/unsigned.apk lpg-out/aligned.apk
+          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.6.apk lpg-out/aligned.apk
+          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.6.apk)
+          printf '%s\n' "$signed_info" | grep -Fi "Signer #1 certificate SHA-256 digest: 0f97878527a8c268705c3bebbf4570d78034dc26159edb56d78743cfd202784e"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STAG-LPG-Monitor-0.6
+          path: lpg-out/STAG-LPG-Monitor-0.6.apk
+          if-no-files-found: error
