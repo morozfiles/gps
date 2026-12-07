@@ -69,7 +69,7 @@ jobs:
           jar cf lpg-out/classes.jar -C lpg-out/classes .
           "$tools/d8" --lib "$android" --min-api 26 --output lpg-out/dex lpg-out/classes.jar
           "$tools/aapt2" compile --dir lpg-monitor/res -o lpg-out/resources.zip
-          "$tools/aapt2" link -I "$android" --manifest lpg-monitor/AndroidManifest.xml -A lpg-monitor/assets -R lpg-out/resources.zip -o lpg-out/unsigned.apk
+          "$tools/aapt2" link -I "$android" --manifest lpg-monitor/AndroidManifest.xml -A lpg-monitor/assets -o lpg-out/unsigned.apk lpg-out/resources.zip
           (cd lpg-out/dex && zip -q ../unsigned.apk classes.dex)
           "$tools/zipalign" -f 4 lpg-out/unsigned.apk lpg-out/aligned.apk
           "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.14.apk lpg-out/aligned.apk
