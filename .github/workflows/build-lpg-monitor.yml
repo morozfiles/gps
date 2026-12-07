@@ -56,21 +56,23 @@ jobs:
           android="$sdk/platforms/android-36/android.jar"
           mkdir -p lpg-out/unit lpg-out/classes lpg-out/dex
           bash -n lpg-monitor/assets/stag-read.sh
-          javac -encoding UTF-8 -d lpg-out/unit lpg-monitor/src/ua/stag/lpgmonitor/{Decoder,FuelModel,ObdDistance}.java lpg-monitor/test/*.java
+          bash -n lpg-monitor/assets/stag-stream.sh
+          javac -encoding UTF-8 -d lpg-out/unit lpg-monitor/src/ua/stag/lpgmonitor/{Decoder,FuelModel,ObdDistance,StagFrames,TripFuel}.java lpg-monitor/test/*.java
           java -cp lpg-out/unit ua.stag.lpgmonitor.DecoderTest lpg-monitor/assets/sample.txt
           java -cp lpg-out/unit ua.stag.lpgmonitor.FuelModelTest lpg-monitor/assets/sample.txt
           java -cp lpg-out/unit ua.stag.lpgmonitor.ObdDistanceTest
+          java -cp lpg-out/unit ua.stag.lpgmonitor.StreamTripTest lpg-monitor/assets/sample.txt
           javac -encoding UTF-8 -source 8 -target 8 -cp "$android" -d lpg-out/classes lpg-monitor/src/ua/stag/lpgmonitor/*.java
           jar cf lpg-out/classes.jar -C lpg-out/classes .
           "$tools/d8" --lib "$android" --min-api 26 --output lpg-out/dex lpg-out/classes.jar
           "$tools/aapt2" link -I "$android" --manifest lpg-monitor/AndroidManifest.xml -A lpg-monitor/assets -o lpg-out/unsigned.apk
           (cd lpg-out/dex && zip -q ../unsigned.apk classes.dex)
           "$tools/zipalign" -f 4 lpg-out/unsigned.apk lpg-out/aligned.apk
-          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.7.apk lpg-out/aligned.apk
-          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.7.apk)
+          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.8.apk lpg-out/aligned.apk
+          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.8.apk)
           printf '%s\n' "$signed_info" | grep -Fi "Signer #1 certificate SHA-256 digest: 0f97878527a8c268705c3bebbf4570d78034dc26159edb56d78743cfd202784e"
       - uses: actions/upload-artifact@v4
         with:
-          name: STAG-LPG-Monitor-0.7
-          path: lpg-out/STAG-LPG-Monitor-0.7.apk
+          name: STAG-LPG-Monitor-0.8
+          path: lpg-out/STAG-LPG-Monitor-0.8.apk
           if-no-files-found: error
