@@ -20,9 +20,12 @@ public final class MainActivity extends Activity {
  private double coefficient;
  private static final String JOURNAL="last-stag.txt";
  private long lastFrameMs;
+ private java.util.Set<String> usbBefore;
+ private boolean usbLost;
+ private java.util.Set<String> usbDevices(){try{android.hardware.usb.UsbManager m=getSystemService(android.hardware.usb.UsbManager.class);if(m==null)return null;java.util.Set<String> result=new java.util.HashSet<>();for(android.hardware.usb.UsbDevice d:m.getDeviceList().values())result.add(d.getDeviceName()+":"+d.getVendorId()+":"+d.getProductId());return result;}catch(Exception e){return null;}}
  private int liveFrames;
  private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
- private final Runnable ticker=new Runnable(){public void run(){if(liveThread!=null&&visible){if(liveFrames>=40){if(dashInstant!=null)dashInstant.setText("— л/ч");liveAge.setText("Все пакеты получены • завершение соединения");}else if(lastFrameMs>0){long age=android.os.SystemClock.elapsedRealtime()-lastFrameMs;if(age>3000&&dashInstant!=null)dashInstant.setText("— л/ч");liveAge.setText("Возраст последнего пакета: "+(age/1000)+" с"+(age>3000?" • данные устарели":""));}uiHandler.postDelayed(this,1000);}}};
+ private final Runnable ticker=new Runnable(){public void run(){if(liveThread!=null&&visible){java.util.Set<String> nowUsb=usbDevices();if(!cancelled&&usbBefore!=null&&(nowUsb==null||!nowUsb.containsAll(usbBefore))){usbLost=true;cancelRead();liveAge.setText("USB-устройство исчезло • чтение остановлено");return;}if(liveFrames>=40){if(dashInstant!=null)dashInstant.setText("— л/ч");liveAge.setText("Все пакеты получены • завершение соединения");}else if(lastFrameMs>0){long age=android.os.SystemClock.elapsedRealtime()-lastFrameMs;if(age>3000&&dashInstant!=null)dashInstant.setText("— л/ч");liveAge.setText("Возраст последнего пакета: "+(age/1000)+" с"+(age>3000?" • данные устарели":""));}uiHandler.postDelayed(this,1000);}}};
  private Button liveButton;
  private volatile boolean visible, cancelled;
  private volatile java.lang.Process liveProcess;
@@ -36,7 +39,7 @@ public final class MainActivity extends Activity {
  private EditText number(String hint){EditText e=new EditText(this);e.setHint(hint);e.setInputType(8194);e.setSingleLine(true);root.addView(e);return e;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(0xff12181c);root.setPadding(28,16,28,28);scroll.addView(root);setContentView(scroll);
-  label("STAG LPG Monitor • 0.6",27).setTextColor(GREEN);
+  label("STAG LPG Monitor • 0.7",27).setTextColor(GREEN);
   LinearLayout dashboard=new LinearLayout(this);dashboard.setOrientation(0);root.addView(dashboard);
   dashAvg=tile(dashboard,"СРЕДНИЙ • ПО ЗАПРАВКАМ","— л/100 км");
   dashInstant=tile(dashboard,"МГНОВЕННЫЙ • STAG","— л/ч");
@@ -46,7 +49,7 @@ public final class MainActivity extends Activity {
   Button stop=new Button(this);stop.setText("Отключить всё");actions.addView(stop,new LinearLayout.LayoutParams(0,-2,1));stop.setOnClickListener(v->{cancelRead();stopService(new Intent(this,ObdMonitorService.class));dashInstant.setText("— л/ч");dashStatus.setText("Остановка соединений расходомера");});
   button("Калибровка и настройки").setOnClickListener(v->{details.setVisibility(details.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);});
   details=new LinearLayout(this);details.setOrientation(1);details.setVisibility(View.GONE);root.addView(details);root=details;
-  label("Barracuda 120 • STAG: тест на стоянке; пробег OBD: фоновый мониторинг.",16);
+  label("Barracuda 120 • STAG: тест на стоянке с контролем USB; пробег OBD: фоновый мониторинг.",16);
   readings=label("Нет импортированных показаний",22);
   liveAge=label("Нет активной телеметрии",16);
   coefficient=Double.longBitsToDouble(prefs.getLong("coef",Double.doubleToLongBits(0)));
@@ -85,7 +88,7 @@ public final class MainActivity extends Activity {
  private void renderObd(){if(obdStatus==null)return;double d=Double.longBitsToDouble(prefs.getLong("obd_m",0))/1000;long age=android.os.SystemClock.elapsedRealtime()-prefs.getLong("obd_at",0);double speed=Double.longBitsToDouble(prefs.getLong("obd_speed",Double.doubleToLongBits(Double.NaN)));String status=ObdMonitorService.active?prefs.getString("obd_state","Ожидание навигатора"):"Запись выключена";if(ObdMonitorService.active&&(age<0||age>3500))status="Нет свежего ответа навигатора";if(dashStatus!=null)dashStatus.setText(status+" • "+fmt(d)+" км"+(liveThread!=null?" • STAG: тест":""));if(liveThread!=null&&Double.isFinite(speed)&&age>=0&&age<=3500&&speed>1)cancelRead();obdStatus.setText(status+"\nПробег: "+fmt(d)+" км • разрывы: "+prefs.getLong("obd_gaps",0)+(ObdMonitorService.active&&age>=0&&age<=3500&&Double.isFinite(speed)?"\nСкорость OBD: "+fmt(speed)+" км/ч":""));}
  private void cancelRead(){cancelled=true;java.lang.Process p=liveProcess;if(p!=null)p.destroy();}
  private void startRead(){
-  if(!visible||liveThread!=null)return;cancelled=false;lastFrameMs=0;liveFrames=0;liveModel=new FuelModel.Accumulator();liveAge.setText("Ожидание первого пакета");uiHandler.removeCallbacks(ticker);liveButton.setText("Остановить тест");readings.setText("Подключение STAG. Не начинайте движение.");
+  if(!visible||liveThread!=null)return;cancelled=false;usbLost=false;usbBefore=usbDevices();lastFrameMs=0;liveFrames=0;liveModel=new FuelModel.Accumulator();liveAge.setText("Ожидание первого пакета");uiHandler.removeCallbacks(ticker);liveButton.setText("Остановить тест");readings.setText("Подключение STAG. Не начинайте движение.");
   Thread t=new Thread(()->{
    String output="";String result="";boolean ok=false;java.lang.Process p=null;
    try{
@@ -101,12 +104,12 @@ public final class MainActivity extends Activity {
     if(!done)p.destroy();reader.join(1000);
     synchronized(buffer){output=buffer.toString("UTF-8");}
     ok=done&&!cancelled&&visible&&p.exitValue()==0&&output.contains("PARKED_TEST_OK=1")&&Decoder.parse(output).samples.size()==40;
-    result=ok?"Тест чтения завершён. Освобождение Bluetooth не подтверждено. Не текущая телеметрия.":"Тест прерван или не завершён. Автоматического повтора нет. Проверьте GPS и Bluetooth перед следующей поездкой.";
+    result=ok?"Тест чтения завершён. "+(output.contains("LOCAL_SOCKET_PROCESS_EXITED=1")?"Локальный сокет закрыт. ":"")+"Освобождение Bluetooth не подтверждено. Не текущая телеметрия.":"Тест прерван или не завершён. Автоматического повтора нет. Проверьте GPS и Bluetooth перед следующей поездкой.";
    }catch(Exception e){result="Не удалось выполнить тест: "+e.getClass().getSimpleName();}
    finally{if(p!=null&&p.isAlive())p.destroy();liveProcess=null;}
    try(FileOutputStream file=openFileOutput(JOURNAL,MODE_PRIVATE)){file.write(output.getBytes(StandardCharsets.UTF_8));}catch(IOException e){result+=" • журнал не сохранён";}
    final String data=output,msg=result;final boolean pass=ok;
-   runOnUiThread(()->{liveThread=null;uiHandler.removeCallbacks(ticker);liveAge.setText("Телеметрия остановлена");liveButton.setText("Читать STAG на стоянке");if(isFinishing()||isDestroyed())return;lastTotal=FuelModel.fromLog(data);showEstimate(lastTotal,Double.NaN);if(pass)showReport(data,msg);else readings.setText(msg);});
+   runOnUiThread(()->{liveThread=null;uiHandler.removeCallbacks(ticker);liveAge.setText("Телеметрия остановлена");liveButton.setText("Читать STAG на стоянке");if(isFinishing()||isDestroyed())return;lastTotal=FuelModel.fromLog(data);showEstimate(lastTotal,Double.NaN);if(pass)showReport(data,msg);else readings.setText(usbLost?"Тест остановлен: изменился список USB-устройств. Проверьте GPS и Bluetooth.":msg);});
   },"LPG-parked-read");liveThread=t;t.start();uiHandler.post(ticker);
  }
  private void showEstimate(FuelModel.Total total,double rate){
