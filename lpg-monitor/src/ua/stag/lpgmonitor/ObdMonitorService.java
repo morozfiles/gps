@@ -35,7 +35,7 @@ public final class ObdMonitorService extends Service {
  // allows a read-only activity-manager check, without starting the navigator's provider.
  // If the check fails, do not try to claim the OBD adapter.
  private void checkNav(long now){
-  if(navCheckRunning||now-navChecked<1600)return;
+  if(navCheckRunning||now-navChecked<800)return;
   navCheckRunning=true;
   new Thread(()->{
    int result=SpeedMux.UNKNOWN;
@@ -60,6 +60,9 @@ public final class ObdMonitorService extends Service {
    }catch(Exception ignored){}finally{
     if(p!=null&&p.isAlive())p.destroyForcibly();navProbe=null;
     navState=result;navChecked=SystemClock.elapsedRealtime();navCheckRunning=false;
+    // Re-evaluate immediately when the asynchronous navigator-state probe completes.
+    Handler h=worker;
+    if(running&&h!=null){h.removeCallbacks(poll);h.post(poll);}
    }
   },"LPG-nav-status").start();
  }
@@ -69,37 +72,43 @@ public final class ObdMonitorService extends Service {
   long now=SystemClock.elapsedRealtime();
   SpeedMux.Sample g=gps,n=null,d=null;
   boolean gpsGood=g!=null&&g.valid(now);
-  int nav=now-navChecked<=3500&&navChecked>0?navState:SpeedMux.UNKNOWN;
+  // Check navigator even with a healthy GPS fix, not only during GPS outages.
+  checkNav(now);
+  int nav=now-navChecked<=2500&&navChecked>0?navState:SpeedMux.UNKNOWN;
   String state="Нет достоверной скорости";
-  if(gpsGood){closeDirect();state="GPS / GNSS";}
-  else{
-   checkNav(now);
-   if(nav!=SpeedMux.INACTIVE){
-    try(Cursor c=getContentResolver().query(URI,null,null,null,null)){
-     if(c!=null&&c.moveToFirst()){
-      long stamp=c.getLong(c.getColumnIndexOrThrow("sample_elapsed_ms"));
-      if(c.getInt(c.getColumnIndexOrThrow("valid"))==1&&!c.isNull(c.getColumnIndexOrThrow("speed_kmh"))){
-       SpeedMux.Sample candidate=new SpeedMux.Sample(SpeedMux.NAV,c.getString(c.getColumnIndexOrThrow("epoch")),c.getDouble(c.getColumnIndexOrThrow("speed_kmh")),stamp);
-       if(candidate.valid(now))n=candidate;
-      }
+  // Release our GATT before asking the running navigator for its first sample.
+  // An unknown state is not permission to take the adapter.
+  if(nav!=SpeedMux.INACTIVE||gpsGood)closeDirect();
+  if(nav!=SpeedMux.INACTIVE){
+   try(Cursor c=getContentResolver().query(URI,null,null,null,null)){
+    if(c!=null&&c.moveToFirst()){
+     long stamp=c.getLong(c.getColumnIndexOrThrow("sample_elapsed_ms"));
+     if(c.getInt(c.getColumnIndexOrThrow("valid"))==1&&!c.isNull(c.getColumnIndexOrThrow("speed_kmh"))){
+      SpeedMux.Sample candidate=new SpeedMux.Sample(SpeedMux.NAV,c.getString(c.getColumnIndexOrThrow("epoch")),c.getDouble(c.getColumnIndexOrThrow("speed_kmh")),stamp);
+      if(candidate.valid(SystemClock.elapsedRealtime()))n=candidate;
      }
-    }catch(Exception ignored){}
-   }
-   if(n!=null){closeDirect();state="OBD нашего навигатора";}
-   else if(!SpeedMux.mayOpenObd(now,g,n,nav)){
-    closeDirect();state=nav==SpeedMux.ACTIVE?"Навигатор работает • ожидаем скорость":"Проверяем состояние навигатора • OBD не перехватываем";
-   }else if(directAddress!=null&&!directAddress.isEmpty()){
-    if(direct!=null&&direct.isClosed()){state=direct.state();direct=null;nextDirect=now+12000;}
-    if(direct==null&&now>=nextDirect){direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress);nextDirect=now+12000;}
-    if(direct!=null){state=direct.state();double v=direct.speed();if(SpeedMux.speedOK(v))d=new SpeedMux.Sample(SpeedMux.OBD,direct.epoch(),v,direct.sampleTime());}
-   }else state="Нет GPS/навигатора • не задан MAC Vgate";
+    }
+   }catch(Exception ignored){}
   }
+  now=SystemClock.elapsedRealtime();
+  nav=now-navChecked<=2500&&navChecked>0?navState:SpeedMux.UNKNOWN;
+  gpsGood=g!=null&&g.valid(now);
+  if(nav==SpeedMux.INACTIVE)n=null;
+  if(n!=null&&n.valid(now)){closeDirect();state="OBD нашего навигатора • приоритет";}
+  else if(gpsGood){closeDirect();state=nav==SpeedMux.ACTIVE?"GPS • ожидаем скорость навигатора":"GPS / GNSS";}
+  else if(!SpeedMux.mayOpenObd(now,g,n,nav)){
+   closeDirect();state=nav==SpeedMux.ACTIVE?"Навигатор работает • Vgate освобождён, ожидаем скорость":"Проверяем состояние навигатора • OBD не перехватываем";
+  }else if(directAddress!=null&&!directAddress.isEmpty()){
+   if(direct!=null&&direct.isClosed()){state=direct.state();direct=null;nextDirect=now+12000;}
+   if(direct==null&&now>=nextDirect){direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress);nextDirect=now+12000;}
+   if(direct!=null){state=direct.state();double v=direct.speed();if(SpeedMux.speedOK(v))d=new SpeedMux.Sample(SpeedMux.OBD,direct.epoch(),v,direct.sampleTime());}
+  }else state="Нет GPS/навигатора • не задан MAC Vgate";
   now=SystemClock.elapsedRealtime();
   SpeedMux.Sample chosen=SpeedMux.choose(now,g,n,d,nav);
   tracker.accept(chosen,now);
   if(!running)return;
   getSharedPreferences("lpg",0).edit().putLong("obd_m",Double.doubleToLongBits(tracker.distance)).putLong("obd_gaps",tracker.gaps).putString("obd_state",state).putInt("speed_source",chosen==null?0:chosen.source).putLong("obd_speed",Double.doubleToLongBits(chosen==null?Double.NaN:chosen.speed)).putLong("obd_at",chosen==null?0:chosen.at).apply();
-  worker.postDelayed(this,500);
+  worker.removeCallbacks(this);worker.postDelayed(this,350);
  }};
  @Override public void onCreate(){super.onCreate();getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"LPG • источники скорости",NotificationManager.IMPORTANCE_LOW));}
  @Override public int onStartCommand(Intent i,int flags,int id){
@@ -111,7 +120,7 @@ public final class ObdMonitorService extends Service {
   Intent stop=new Intent(this,ObdMonitorService.class).setAction("STOP");
   PendingIntent pi=PendingIntent.getService(this,1,stop,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   PendingIntent po=PendingIntent.getActivity(this,2,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-  Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("LPG • скорость и пробег").setContentText("GPS → навигатор → Vgate").setContentIntent(po).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",pi).build()).build();
+  Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("LPG • скорость и пробег").setContentText("Навигатор → GPS → Vgate").setContentIntent(po).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",pi).build()).build();
   boolean permission=checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
   startForeground(51,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC|(permission?ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION:0));
   tracker.distance=Double.longBitsToDouble(p.getLong("obd_m",Double.doubleToLongBits(0)));

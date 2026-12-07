@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.12",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.13",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -62,11 +62,11 @@ public final class MainActivity extends Activity {
  @Override protected void onStop(){visible=false;ui.removeCallbacks(refreshTask);super.onStop();}
  private void choose(){
   if(StagMonitorService.active){toast("STAG уже работает; сначала отключите всё");return;}
-  new AlertDialog.Builder(this).setTitle("Подключить").setItems(new String[]{"Автоматически: GPS → навигатор → Vgate","Только STAG (л/ч)"},(d,i)->{
+  new AlertDialog.Builder(this).setTitle("Подключить").setItems(new String[]{"Автоматически: навигатор → GPS → Vgate","Только STAG (л/ч)"},(d,i)->{
    if(i==1){confirm(2,null);return;}
    if(ObdMonitorService.active){toast("Сначала отключите текущую запись скорости");return;}
    EditText mac=new EditText(this);mac.setSingleLine(true);mac.setHint("MAC Vgate (необязательно)");mac.setText(prefs.getString("direct_mac",""));
-   new AlertDialog.Builder(this).setTitle("Автоматический резерв OBD").setMessage("GPS имеет приоритет. Vgate используется только при отсутствии GPS и остановленном навигаторе. Если MAC неизвестен, оставьте поле пустым — STAG и GPS продолжат работать.").setView(mac).setNegativeButton("Отмена",null).setPositiveButton("Далее",(x,y)->{String a=mac.getText().toString().trim().toUpperCase(Locale.ROOT);if(!a.isEmpty()&&!BluetoothAdapter.checkBluetoothAddress(a)){toast("Неверный MAC");return;}prefs.edit().putString("direct_mac",a).apply();confirm(1,a);}).show();
+   new AlertDialog.Builder(this).setTitle("Автоматический резерв OBD").setMessage("При запуске навигатора Vgate освобождается. Свежая скорость навигатора имеет приоритет, GPS служит резервом. Vgate используется только при отсутствии GPS и остановленном навигаторе. Если MAC неизвестен, оставьте поле пустым — STAG и GPS продолжат работать.").setView(mac).setNegativeButton("Отмена",null).setPositiveButton("Далее",(x,y)->{String a=mac.getText().toString().trim().toUpperCase(Locale.ROOT);if(!a.isEmpty()&&!BluetoothAdapter.checkBluetoothAddress(a)){toast("Неверный MAC");return;}prefs.edit().putString("direct_mac",a).apply();confirm(1,a);}).show();
   }).show();
  }
  private void confirm(int mode,String mac){new AlertDialog.Builder(this).setTitle("Фоновый STAG").setMessage("Первое включение новой версии выполните на стоянке. Не запускайте параллельно диагностику STAG в Remote Agent. Чтение продолжится при сворачивании; при потере связи или изменении USB оно остановится. Освобождение второго Bluetooth ещё не проверено на этой версии.").setNegativeButton("Отмена",null).setPositiveButton("Подключить",(d,w)->requestStart(mode,mac)).show();}

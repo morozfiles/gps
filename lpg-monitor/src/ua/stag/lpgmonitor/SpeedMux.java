@@ -10,8 +10,9 @@ final class SpeedMux {
   boolean valid(long now){return speedOK(speed)&&at>0&&now>=at&&now-at<=MAX_AGE;}
  }
  static Sample choose(long now,Sample gps,Sample nav,Sample obd,int navState){
+  // Prefer the running navigator's fresh feed, otherwise keep GNSS as a fallback.
+  if(navState!=INACTIVE&&nav!=null&&nav.valid(now))return nav;
   if(gps!=null&&gps.valid(now))return gps;
-  if(nav!=null&&nav.valid(now))return nav;
   return navState==INACTIVE&&obd!=null&&obd.valid(now)?obd:null;
  }
  static boolean mayOpenObd(long now,Sample gps,Sample nav,int navState){
