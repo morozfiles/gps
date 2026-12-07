@@ -1,4 +1,5 @@
 name: Build LPG Monitor standalone
+run-name: LPG Monitor 0.13 (${{ github.ref_name }})
 on:
   push:
     branches: [fyt-obd-share]
