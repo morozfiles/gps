@@ -8,7 +8,14 @@ final class FuelModel {
  // at reference conditions = 0.004; static flow approximates LPG flow.
  // Actual gas composition, pressure, test medium and injector dynamics
  // are not known. Calibrated coefficient always takes priority.
- static final double DEFAULT_COEFFICIENT=70.5/60.0*0.004*0.00001;
+ // Provisional empirical correction from the user's expected warm idle
+ // (1.3 L/h) versus the uncalibrated observed 3.05 L/h. Not a measurement.
+ static final double LEGACY_COEFFICIENT=70.5/60.0*0.004*0.00001;
+ static final double DEFAULT_ESTIMATE_FACTOR=1.3/3.05;
+ static final double DEFAULT_COEFFICIENT=LEGACY_COEFFICIENT*DEFAULT_ESTIMATE_FACTOR;
+ static double effectiveCoefficient(double c,double estimateFactor){
+  return calibrated(c)?c:LEGACY_COEFFICIENT*(Double.isFinite(estimateFactor)&&estimateFactor>=0.05&&estimateFactor<=3?estimateFactor:DEFAULT_ESTIMATE_FACTOR);
+ }
  static boolean calibrated(double c){return Double.isFinite(c)&&c>0;}
  static double effectiveCoefficient(double c){return calibrated(c)?c:DEFAULT_COEFFICIENT;}
  static double instantPer100(double lph,double kmh){
