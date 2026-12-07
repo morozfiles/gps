@@ -1,0 +1,108 @@
+package ua.stag.lpgmonitor;
+import android.app.Activity;
+import android.os.Bundle;
+import android.content.*;
+import android.graphics.Color;
+import android.widget.*;
+import android.view.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.json.*;
+
+public final class MainActivity extends Activity {
+ private TextView readings,average,history,liveAge,estimated;
+ private EditText reference;
+ private FuelModel.Total lastTotal;
+ private FuelModel.Accumulator liveModel;
+ private double coefficient;
+ private static final String JOURNAL="last-stag.txt";
+ private long lastFrameMs;
+ private int liveFrames;
+ private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+ private final Runnable ticker=new Runnable(){public void run(){if(liveThread!=null&&visible){if(liveFrames>=40){liveAge.setText("Все пакеты получены • завершение соединения");}else if(lastFrameMs>0){long age=android.os.SystemClock.elapsedRealtime()-lastFrameMs;liveAge.setText("Возраст последнего пакета: "+(age/1000)+" с"+(age>3000?" • данные устарели":""));}uiHandler.postDelayed(this,1000);}}};
+ private Button liveButton;
+ private volatile boolean visible, cancelled;
+ private volatile java.lang.Process liveProcess;
+ private volatile Thread liveThread;
+ private EditText km,litres;
+ private android.content.SharedPreferences prefs;
+ private LinearLayout root;
+ private final int GREEN=0xff6be39c;
+ private TextView label(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,8,0,8);root.addView(t);return t;}
+ private Button button(String s){Button b=new Button(this);b.setText(s);root.addView(b);return b;}
+ private EditText number(String hint){EditText e=new EditText(this);e.setHint(hint);e.setInputType(8194);e.setSingleLine(true);root.addView(e);return e;}
+ @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);
+  ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(0xff12181c);root.setPadding(28,16,28,28);scroll.addView(root);setContentView(scroll);
+  label("STAG LPG Monitor • 0.4",27).setTextColor(GREEN);
+  label("Монитор STAG • Barracuda 120. Чтение на стоянке, расчёт по заправкам. Автоматический пробег OBD пока не подключён.",16);
+  readings=label("Нет импортированных показаний",22);
+  liveAge=label("Нет активной телеметрии",16);
+  coefficient=Double.longBitsToDouble(prefs.getLong("coef",Double.doubleToLongBits(0)));
+  estimated=label("Расчётный расход: требуется калибровка",24);estimated.setTextColor(GREEN);
+  try{lastTotal=FuelModel.fromLog(load(openFileInput(JOURNAL)));showEstimate(lastTotal,Double.NaN);}catch(IOException ignored){}
+  liveButton=button("Читать STAG на стоянке");liveButton.setOnClickListener(v->{if(liveThread!=null){cancelRead();return;}new android.app.AlertDialog.Builder(this).setTitle("Тест только на стоянке").setMessage("Автомобиль припаркован на открытом воздухе, двигатель работает, Remote Agent не выполняет тест STAG. Разрешаю один цикл до 40 пакетов (не более 75 секунд). Не начинать движение до завершения.").setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,w)->startRead()).show();});
+  button("Импортировать журнал STAG (.txt)").setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);});
+  button("Открыть архив реальных тестов").setOnClickListener(v->{try{showReport(load(getAssets().open("sample.txt")),"Архив, не текущие данные");}catch(Exception e){error(e);}});
+  button("Сохранить последний журнал в файл").setOnClickListener(v->{if(liveThread!=null){Toast.makeText(this,"Дождитесь завершения чтения",0).show();return;}if(!getFileStreamPath(JOURNAL).exists()){Toast.makeText(this,"Нет записанного журнала",0).show();return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"STAG-telemetry.txt");startActivityForResult(i,2);});
+  label("Калибровка расчётной модели",22).setTextColor(GREEN);
+  label("Если известен независимый средний расход в л/ч за последний стабильный сеанс на газу, введите его. Без эталона литры не вычисляются. Эта модель предварительная, давление и температура пока не расшифрованы.",15);
+  reference=number("Эталонный расход за сеанс, л/ч");
+  button("Калибровать по эталону").setOnClickListener(v->{try{if(liveThread!=null||lastTotal==null||lastTotal.seconds<10||lastTotal.gapSeconds>1||lastTotal.gasSeconds<lastTotal.seconds-0.001)throw new IllegalArgumentException();coefficient=FuelModel.calibrate(value(reference),lastTotal.meanRate());prefs.edit().putLong("coef",Double.doubleToLongBits(coefficient)).apply();showEstimate(lastTotal,Double.NaN);reference.setText("");}catch(Exception e){error(e);}});
+  button("Сбросить калибровку").setOnClickListener(v->{coefficient=0;prefs.edit().remove("coef").apply();showEstimate(lastTotal,Double.NaN);});
+  label("Расход по фактической заправке",22).setTextColor(GREEN);
+  label("Введите пробег и объём газа между заправками до одинакового уровня. Если часть пути на бензине, учитывайте это при оценке.",15);
+  km=number("Пробег, км");litres=number("Заправлено, л");
+  average=label("— л/100 км",32);average.setTextColor(GREEN);
+  button("Рассчитать и сохранить").setOnClickListener(v->saveFill());
+  history=label("",16);refresh();
+  button("Очистить историю").setOnClickListener(v->new android.app.AlertDialog.Builder(this).setMessage("Удалить записи заправок?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{prefs.edit().remove("fills").apply();refresh();}).show());
+  label("Расчёт по модели относится только к записанным интервалам. Счётчики STAG не считаются литрами. Для среднего по поездке пока используйте фактические заправки и пробег.",14);
+  String last=prefs.getString("last","");if(!last.isEmpty())readings.setText(last);
+ }
+ @Override protected void onStart(){super.onStart();visible=true;}
+ @Override protected void onStop(){visible=false;cancelRead();super.onStop();}
+ private void cancelRead(){cancelled=true;java.lang.Process p=liveProcess;if(p!=null)p.destroy();}
+ private void startRead(){
+  if(!visible||liveThread!=null)return;cancelled=false;lastFrameMs=0;liveFrames=0;liveModel=new FuelModel.Accumulator();liveAge.setText("Ожидание первого пакета");uiHandler.removeCallbacks(ticker);liveButton.setText("Остановить тест");readings.setText("Подключение STAG. Не начинайте движение.");
+  Thread t=new Thread(()->{
+   String output="";String result="";boolean ok=false;java.lang.Process p=null;
+   try{
+    String script=load(getAssets().open("stag-read.sh"));
+    if(cancelled||!visible)throw new IOException("cancelled");
+    p=new ProcessBuilder("su","-c",script).redirectErrorStream(true).start();liveProcess=p;
+    if(cancelled||!visible)p.destroy();
+    final java.lang.Process proc=p;
+    final ByteArrayOutputStream buffer=new ByteArrayOutputStream();
+    Thread reader=new Thread(()->{try(BufferedReader in=new BufferedReader(new InputStreamReader(proc.getInputStream(),StandardCharsets.UTF_8))){String line;double sampleTime=Double.NaN;while((line=in.readLine())!=null){java.util.regex.Matcher tm=FuelModel.CLOCK.matcher(line);if(tm.matches())sampleTime=Double.parseDouble(tm.group(1));byte[] b=(line+"\n").getBytes(StandardCharsets.UTF_8);synchronized(buffer){int remaining=48000-buffer.size();if(remaining>0)buffer.write(b,0,Math.min(b.length,remaining));}java.util.regex.Matcher m=Decoder.FRAME.matcher(line);if(m.matches()){try{Decoder.Sample s=Decoder.frame(m.group(1));final long at=android.os.SystemClock.elapsedRealtime();final double time=sampleTime;sampleTime=Double.NaN;runOnUiThread(()->{if(visible&&!cancelled&&liveThread!=null){lastFrameMs=at;liveFrames++;liveModel.add(s,time);showEstimate(liveModel.total,FuelModel.rate(s));String fuel=s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО";readings.setText("Пакет "+liveFrames+" / 40 • "+fuel+" • "+s.rpm+" об/мин\nГазовые форсунки: "+Arrays.toString(s.gas)+"\nБензиновые: "+Arrays.toString(s.petrol)+"\nСырые единицы, не миллисекунды");liveAge.setText(liveFrames>=40?"Получено 40 пакетов • завершение соединения":"Возраст последнего пакета: 0 с");}});}catch(IllegalArgumentException ignored){}}}}catch(IOException ignored){}},"LPG-read-output");reader.start();
+    long deadline=android.os.SystemClock.elapsedRealtime()+75000;
+    boolean done=false;while(!cancelled&&visible&&android.os.SystemClock.elapsedRealtime()<deadline){if(p.waitFor(250,java.util.concurrent.TimeUnit.MILLISECONDS)){done=true;break;}}
+    if(!done)p.destroy();reader.join(1000);
+    synchronized(buffer){output=buffer.toString("UTF-8");}
+    ok=done&&!cancelled&&visible&&p.exitValue()==0&&output.contains("PARKED_TEST_OK=1")&&Decoder.parse(output).samples.size()==40;
+    result=ok?"Тест чтения завершён. Освобождение Bluetooth не подтверждено. Не текущая телеметрия.":"Тест прерван или не завершён. Автоматического повтора нет. Проверьте GPS и Bluetooth перед следующей поездкой.";
+   }catch(Exception e){result="Не удалось выполнить тест: "+e.getClass().getSimpleName();}
+   finally{if(p!=null&&p.isAlive())p.destroy();liveProcess=null;}
+   try(FileOutputStream file=openFileOutput(JOURNAL,MODE_PRIVATE)){file.write(output.getBytes(StandardCharsets.UTF_8));}catch(IOException e){result+=" • журнал не сохранён";}
+   final String data=output,msg=result;final boolean pass=ok;
+   runOnUiThread(()->{liveThread=null;uiHandler.removeCallbacks(ticker);liveAge.setText("Телеметрия остановлена");liveButton.setText("Читать STAG на стоянке");if(isFinishing()||isDestroyed())return;lastTotal=FuelModel.fromLog(data);showEstimate(lastTotal,Double.NaN);if(pass)showReport(data,msg);else readings.setText(msg);});
+  },"LPG-parked-read");liveThread=t;t.start();uiHandler.post(ticker);
+ }
+ private void showEstimate(FuelModel.Total total,double rate){
+  if(total==null){estimated.setText("Расчётный расход: нет данных");return;}
+  String s="Учтённая телеметрия: "+fmt(total.seconds)+" с";
+  if(total.gapSeconds>0)s+=" • пропуски "+fmt(total.gapSeconds)+" с";
+  if(coefficient>0&&total.seconds>0){s+="\nРасчётный средний за сеанс: "+fmt(FuelModel.lph(coefficient,total.meanRate()))+" л/ч\nГаз за учтённый интервал: "+String.format(Locale.ROOT,"%.4f",total.litres(coefficient))+" л";if(Double.isFinite(rate))s+="\nРасчётный мгновенный: "+fmt(FuelModel.lph(coefficient,rate))+" л/ч";}
+  else s+="\nРасчётные литры: нужна калибровка";
+  estimated.setText(s);
+ }
+ private static String load(InputStream stream)throws IOException{if(stream==null)throw new IOException("Нет файла");try(InputStream in=stream;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){if(out.size()+n>4000000)throw new IOException("Файл слишком большой");out.write(buf,0,n);}return out.toString("UTF-8");}}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==2&&result==RESULT_OK&&data!=null&&data.getData()!=null){try(InputStream in=openFileInput(JOURNAL);OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);Toast.makeText(this,"Журнал сохранён",0).show();}catch(Exception e){error(e);}return;}if(request==1&&result==RESULT_OK&&data!=null&&data.getData()!=null)try{showReport(load(getContentResolver().openInputStream(data.getData())),"Импортированный архив");}catch(Exception e){error(e);}}
+ private void showReport(String text,String source){Decoder.Report r=Decoder.parse(text);if(r.samples.isEmpty()){readings.setText("Нет корректных кадров STAG 94");return;}Decoder.Sample s=r.samples.get(r.samples.size()-1);String mode=s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО ("+s.mode+")";String result=source+"\nКадров: "+r.samples.size()+"; отклонено: "+r.rejected+"\nПоследний кадр: "+mode+" • "+s.rpm+" об/мин\nГазовые форсунки: "+Arrays.toString(s.gas)+"\nБензиновые: "+Arrays.toString(s.petrol)+"\nСчётчики: "+Arrays.toString(s.counters)+"\nПрирост счётчика в журнале: "+(r.counterDelta()<0?"не определён":Long.toString(r.counterDelta()))+" (не литры)";readings.setText(result);prefs.edit().putString("last",result).apply();}
+ private double value(EditText e){return Double.parseDouble(e.getText().toString().trim().replace(',','.'));}
+ private JSONArray fills(){try{return new JSONArray(prefs.getString("fills","[]"));}catch(Exception e){return new JSONArray();}}
+ private void saveFill(){try{double k=value(km),l=value(litres);Decoder.average(l,k);if(k>100000||l>10000)throw new IllegalArgumentException("Проверьте значения");JSONArray a=fills();a.put(new JSONObject().put("km",k).put("l",l));prefs.edit().putString("fills",a.toString()).apply();km.setText("");litres.setText("");refresh();}catch(Exception e){error(e);}}
+ private String fmt(double x){return String.format(Locale.forLanguageTag("ru"),"%.2f",x);}
+ private void refresh(){JSONArray a=fills();double k=0,l=0;StringBuilder sb=new StringBuilder("История заправок\n");for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o==null)continue;double x=o.optDouble("km"),y=o.optDouble("l");if(!Double.isFinite(x)||!Double.isFinite(y)||x<=0||y<0)continue;k+=x;l+=y;if(i>=a.length()-20)sb.append(fmt(x)).append(" км / ").append(fmt(y)).append(" л = ").append(fmt(Decoder.average(y,x))).append(" л/100 км\n");}if(k>0){average.setText(fmt(Decoder.average(l,k))+" л/100 км");sb.append("Итого: ").append(fmt(k)).append(" км, ").append(fmt(l)).append(" л");}else average.setText("— л/100 км");history.setText(sb.toString());}
+ private void error(Exception e){Toast.makeText(this,"Не удалось: "+(e instanceof IllegalArgumentException?"проверьте введённые данные":e.getClass().getSimpleName()),Toast.LENGTH_LONG).show();}
+}
