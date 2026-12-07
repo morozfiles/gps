@@ -7,7 +7,7 @@ final class TripFuel {
  private long lastGaps;
  private boolean lastValid;
  private int lastMode;
- void discontinuity(){lastTime=Double.NaN;lastValid=false;uncovered+=2;}
+ void discontinuity(){lastValid=false;}
  void add(double t,double rate,int mode,double m,long gaps,boolean obdValid){
   boolean valid=obdValid&&Double.isFinite(rate)&&Double.isFinite(m)&&m>=0&&gaps>=0;
   if(Double.isFinite(lastTime)){

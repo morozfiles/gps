@@ -35,7 +35,7 @@ public final class StagMonitorService extends Service {
  private Set<String> usb(){try{UsbManager m=getSystemService(UsbManager.class);if(m==null)return null;Set<String> a=new HashSet<>();for(UsbDevice d:m.getDeviceList().values())a.add(d.getDeviceName()+":"+d.getVendorId()+":"+d.getProductId());return a;}catch(Exception e){return null;}}
  private void guard()throws IOException{
   if(stop)throw new InterruptedIOException("STOP");
-  if(paused||!interactive())throw new InterruptedIOException("Сон магнитолы");
+  if(!interactive())throw new InterruptedIOException("Сон магнитолы");
   Set<String> current=usb();
   if(initialUsb==null||current==null||!current.containsAll(initialUsb))throw new IOException("USB изменился — STAG остановлен");
   if(broken)throw new IOException("Поток STAG закрыт");
@@ -77,7 +77,7 @@ public final class StagMonitorService extends Service {
   int failures=0;long seenWake=wakeGeneration,clock=sleepClock();boolean blocked=false,wasAsleep=paused;
   try{
    while(!stop&&prefs.getBoolean("resume_requested",false)){
-    boolean awake=interactive()&&!paused;
+    boolean awake=interactive();
     long currentClock=sleepClock(),generation=wakeGeneration;
     if(generation!=seenWake||ResumePolicy.slept(clock,currentClock)||(wasAsleep&&awake)){
      failures=0;blocked=false;seenWake=generation;model.discontinuity();trip.discontinuity();
@@ -96,10 +96,10 @@ public final class StagMonitorService extends Service {
     if(!localExitVerified||stopReason.contains("SESSION_LOCKED")||stopReason.contains("DIFFERENT_BLINK")||stopReason.contains("USB изменился"))blocked=true;
     if(model.total.frames>framesBefore)failures=0;
     failures++;
-    if(paused||!interactive()||wakeGeneration!=beforeWake||ResumePolicy.slept(before,sleepClock())){wasAsleep=true;continue;}
+    if(!interactive()||wakeGeneration!=beforeWake||ResumePolicy.slept(before,sleepClock())){wasAsleep=true;continue;}
     if(ResumePolicy.retry(failures,blocked)){
      long until=SystemClock.elapsedRealtime()+ResumePolicy.delay(failures);
-     while(!stop&&interactive()&&!paused&&wakeGeneration==beforeWake&&SystemClock.elapsedRealtime()<until)Thread.sleep(250);
+     while(!stop&&interactive()&&wakeGeneration==beforeWake&&SystemClock.elapsedRealtime()<until)Thread.sleep(250);
     }else publish(stopReason+" • восстановление при следующем пробуждении",false);
    }
   }catch(InterruptedException ignored){Thread.currentThread().interrupt();}
