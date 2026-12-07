@@ -2,6 +2,19 @@ package ua.stag.lpgmonitor;
 import java.util.*;
 import java.util.regex.*;
 final class FuelModel {
+ // Provisional physical estimate, not a measured or calibrated coefficient.
+ // ALEX static-flow table, 2.3 mm (interpolated 66..75 Nl/min at 1 bar).
+ // Assumptions: each raw injector unit = 0.01 ms; gas/liquid volume ratio
+ // at reference conditions = 0.004; static flow approximates LPG flow.
+ // Actual gas composition, pressure, test medium and injector dynamics
+ // are not known. Calibrated coefficient always takes priority.
+ static final double DEFAULT_COEFFICIENT=70.5/60.0*0.004*0.00001;
+ static boolean calibrated(double c){return Double.isFinite(c)&&c>0;}
+ static double effectiveCoefficient(double c){return calibrated(c)?c:DEFAULT_COEFFICIENT;}
+ static double instantPer100(double lph,double kmh){
+  return Double.isFinite(lph)&&lph>=0&&Double.isFinite(kmh)&&kmh>=3&&kmh<=250?100*lph/kmh:Double.NaN;
+ }
+
  // Empirical exposure index, not a physical volume. No assumption about raw time scale.
  static double rate(Decoder.Sample s){
   if(s.rpm>9000||s.rpm<0)return Double.NaN;
