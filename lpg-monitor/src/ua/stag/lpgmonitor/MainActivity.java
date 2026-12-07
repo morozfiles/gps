@@ -28,7 +28,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.9",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.10",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -41,6 +41,10 @@ public final class MainActivity extends Activity {
   button(details,"Сохранить журнал STAG").setOnClickListener(v->{if(StagMonitorService.active){toast("Сначала остановите STAG");return;}if(!getFileStreamPath(StagMonitorService.JOURNAL).exists()){toast("Нет журнала");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"STAG-telemetry.txt");startActivityForResult(i,2);});
   label(details,"Калибровка Barracuda 120",22).setTextColor(GREEN);
   calStatus=label(details,"",16);
+  label(details,"Поправка предварительной оценки (не калибровка). 42,6% — ориентир 1,3 вместо 3,05 л/ч. Влияет только до настоящей калибровки.",15);
+  EditText estimateFactor=number(details,"Поправка оценки, %");
+  estimateFactor.setText(String.format(Locale.ROOT,"%.3f",100*num("estimate_factor",FuelModel.DEFAULT_ESTIMATE_FACTOR)));
+  button(details,"Сохранить поправку оценки").setOnClickListener(v->{try{double factor=value(estimateFactor)/100;if(factor<0.05||factor>3)throw new IllegalArgumentException();prefs.edit().putLong("estimate_factor",Double.doubleToLongBits(factor)).apply();refresh();}catch(Exception e){toast("Введите поправку от 5 до 300%");}});
   label(details,"Для калибровки остановите чтение. Введите независимо измеренный средний расход в л/ч за тот же стабильный сеанс на газу, либо фактически израсходованные литры за весь записанный сеанс без пропусков. Это эмпирическая модель, не заводской измеритель.",15);
   reference=number(details,"Эталонный средний расход, л/ч");
   button(details,"Калибровать по л/ч").setOnClickListener(v->{try{checkSession(true);double c=FuelModel.calibrate(value(reference),num("stag_exposure",0)/num("stag_seconds",0));saveCoef(c);reference.setText("");}catch(Exception e){toast("Нужны эталон и полный стабильный сеанс на газу");}});
@@ -90,7 +94,7 @@ public final class MainActivity extends Activity {
  private JSONArray fills(){try{return new JSONArray(prefs.getString("fills","[]"));}catch(Exception e){return new JSONArray();}}
  private void saveFill(){try{double k=value(km),l=value(litres);Decoder.average(l,k);if(k>100000||l>10000)throw new IllegalArgumentException();JSONArray a=fills();a.put(new JSONObject().put("km",k).put("l",l));prefs.edit().putString("fills",a.toString()).apply();km.setText("");litres.setText("");refresh();}catch(Exception e){toast("Проверьте пробег и литры");}}
  private void refresh(){
-  double saved=num("coef",0);boolean calibrated=FuelModel.calibrated(saved);double c=FuelModel.effectiveCoefficient(saved);
+  double saved=num("coef",0);boolean calibrated=FuelModel.calibrated(saved);double c=FuelModel.effectiveCoefficient(saved,num("estimate_factor",FuelModel.DEFAULT_ESTIMATE_FACTOR));
   long now=SystemClock.elapsedRealtime(),age=now-prefs.getLong("stag_at",0),obdAge=now-prefs.getLong("obd_at",0);
   boolean stag=StagMonitorService.active,obd=ObdMonitorService.active;
   double speed=num("obd_speed",Double.NaN),flow=FuelModel.lph(c,num("stag_rate",Double.NaN));
@@ -118,7 +122,7 @@ public final class MainActivity extends Activity {
   String os=obd?prefs.getString("obd_state","OBD подключение"):"OBD выключен";
   status.setText(ss+"\n"+os+(speedFresh?" • "+fmt(speed)+" км/ч":"")+"\n"+meanLabel+" • учтено "+fmt(distance/1000)+" км");
   telemetry.setText(prefs.getString("stag_latest","Нет кадров")+"\nКадров: "+prefs.getInt("stag_frames",0)+" • учтено STAG: "+fmt(num("stag_seconds",0))+" с\nПропуски STAG: "+fmt(num("stag_gaps",0))+" с • несовпадение STAG/OBD: "+fmt(uncovered)+" с\nПробег OBD: "+fmt(num("obd_m",0)/1000)+" км");
-  calStatus.setText(calibrated?"Коэффициент сохранён • расчётные литры за сеанс: "+fmt(c*num("stag_exposure",0)):"До калибровки: грубая оценка ≈. Допущения: жиклёр 2,3 мм, давление 1 бар, 70,5 норм. л/мин, 0,01 мс/ед., отношение объёмов 0,004. Реальный расход может существенно отличаться.");
+  calStatus.setText(calibrated?"Коэффициент сохранён • расчётные литры за сеанс: "+fmt(c*num("stag_exposure",0)):"До калибровки: грубая оценка ≈ с поправкой по ожидаемому холостому ходу. Это не измеренный расход; при нагрузке возможна существенная ошибка.");
   history.setText(h.toString());
  }
  @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==2&&result==RESULT_OK&&data!=null&&data.getData()!=null){try(InputStream in=openFileInput(StagMonitorService.JOURNAL);OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);toast("Журнал сохранён");}catch(Exception e){toast("Не удалось сохранить журнал");}}}
