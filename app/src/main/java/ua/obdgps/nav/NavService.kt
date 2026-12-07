@@ -429,7 +429,7 @@ class NavService: Service(), LocationListener {
         responseBuffer.clear()
         speedTime=0
         State.speed=null
-        State.speedUpdatedElapsedMs=0L
+        State.speedUpdatedElapsedMs=0L; LpgOdometer.invalidate()
         State.message="Настройка протокола: "+State.modeLabel
     }
     private fun changeMode(useMut:Boolean) {
@@ -497,7 +497,7 @@ class NavService: Service(), LocationListener {
         uartReady=false
         pendingCommand=null
         State.speed=null
-        State.speedUpdatedElapsedMs=0L
+        State.speedUpdatedElapsedMs=0L; LpgOdometer.invalidate()
     }
     private fun scheduleObdReconnect(now:Long=SystemClock.elapsedRealtime()){
         obdConnecting=false
@@ -588,7 +588,7 @@ class NavService: Service(), LocationListener {
                     if(sppSocket===socket) {
                         connected=false;uartReady=false;sppOutput=null
                         State.speed=null
-                        State.speedUpdatedElapsedMs=0L
+                        State.speedUpdatedElapsedMs=0L; LpgOdometer.invalidate()
                         scheduleObdReconnect()
                         try { socket.close() } catch(_:Exception){}
                     }
@@ -776,7 +776,7 @@ class NavService: Service(), LocationListener {
                 if(kmh!=null) {
                     State.speed=kmh
                     speedTime=SystemClock.elapsedRealtime()
-                    State.speedUpdatedElapsedMs=speedTime
+                    State.speedUpdatedElapsedMs=speedTime; LpgOdometer.accept(correctedSpeed(),speedTime)
                     mutFailures=0
                     State.message="MUT-II 0x2F: $kmh км/ч (проверить в движении)"
                 } else {
@@ -799,7 +799,7 @@ class NavService: Service(), LocationListener {
             if(kmh!=null) {
                 State.speed=kmh
                 speedTime=SystemClock.elapsedRealtime()
-                State.speedUpdatedElapsedMs=speedTime
+                State.speedUpdatedElapsedMs=speedTime; LpgOdometer.accept(correctedSpeed(),speedTime)
                 failedSpeedRequests=0
                 // Record only a protocol that truly returned speed, not an
                 // unsuccessful ATSP selection or speculative scan guess.
@@ -1845,7 +1845,7 @@ class NavService: Service(), LocationListener {
         // Active sensor readings must expire immediately when the app is
         // backgrounded. Retained Google route lives in PhoneRouteSession.
         State.speed=null
-        State.speedUpdatedElapsedMs=0L
+        State.speedUpdatedElapsedMs=0L; LpgOdometer.invalidate()
         State.gpsSpeedKmh=null
         State.gpsSpeedUpdatedElapsedMs=0L
         State.navFix=null
