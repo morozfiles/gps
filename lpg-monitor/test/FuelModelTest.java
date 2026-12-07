@@ -9,6 +9,15 @@ public final class FuelModelTest{
  double rate=FuelModel.rate(gas);
  if(!(rate>0))throw new AssertionError("gas rate");
  eq(FuelModel.rate(petrol),0);
+ double provisional=FuelModel.effectiveCoefficient(0);
+ if(!(provisional>0)||FuelModel.calibrated(0))throw new AssertionError("default must be uncalibrated");
+ double estimated=FuelModel.lph(provisional,rate);
+ if(!(estimated>0)||!Double.isFinite(estimated))throw new AssertionError("STAG-only hourly estimate");
+ eq(FuelModel.lph(provisional,FuelModel.rate(petrol)),0);
+ eq(FuelModel.instantPer100(2.5,50),5.0);
+ if(!Double.isNaN(FuelModel.instantPer100(2.5,0))||!Double.isNaN(FuelModel.instantPer100(2.5,Double.NaN)))throw new AssertionError("invented speed");
+ eq(FuelModel.effectiveCoefficient(0.000001),0.000001);
+ if(!Double.isNaN(FuelModel.lph(provisional,Double.NaN)))throw new AssertionError("invented STAG data");
  FuelModel.Accumulator a=new FuelModel.Accumulator();
  a.add(gas,100);a.add(gas,101);a.add(gas,102);a.add(gas,112);a.add(gas,113);a.add(petrol,114);a.add(petrol,115);
  eq(a.total.exposure,rate*3);eq(a.total.seconds,4);eq(a.total.gasSeconds,3);eq(a.total.gapSeconds,11);
