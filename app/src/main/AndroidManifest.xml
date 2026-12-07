@@ -19,9 +19,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <permission android:name="ua.obdgps.nav.permission.READ_LPG_OBD" android:protectionLevel="signature"/>
     <application android:name=".NavigationApplication"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:label="${appDisplayName}" android:allowBackup="false">
+        <provider android:name=".LpgOdometerProvider" android:authorities="${applicationId}.lpg" android:exported="true" android:permission="ua.obdgps.nav.permission.READ_LPG_OBD"/>
         <activity android:name=".MainActivity" android:exported="false"
             android:screenOrientation="landscape"/>
         <service android:name=".OfflineCountryDownloadService"
