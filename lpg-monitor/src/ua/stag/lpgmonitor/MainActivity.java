@@ -11,7 +11,8 @@ import java.util.*;
 import org.json.*;
 
 public final class MainActivity extends Activity {
- private TextView readings,average,history,liveAge,estimated;
+ private TextView readings,average,history,liveAge,estimated,obdStatus;
+ private final Runnable obdUi=new Runnable(){public void run(){renderObd();if(visible)uiHandler.postDelayed(this,1000);}};
  private EditText reference;
  private FuelModel.Total lastTotal;
  private FuelModel.Accumulator liveModel;
@@ -34,8 +35,8 @@ public final class MainActivity extends Activity {
  private EditText number(String hint){EditText e=new EditText(this);e.setHint(hint);e.setInputType(8194);e.setSingleLine(true);root.addView(e);return e;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(0xff12181c);root.setPadding(28,16,28,28);scroll.addView(root);setContentView(scroll);
-  label("STAG LPG Monitor • 0.4",27).setTextColor(GREEN);
-  label("Монитор STAG • Barracuda 120. Чтение на стоянке, расчёт по заправкам. Автоматический пробег OBD пока не подключён.",16);
+  label("STAG LPG Monitor • 0.5",27).setTextColor(GREEN);
+  label("Монитор STAG • Barracuda 120. Чтение на стоянке, расчёт по заправкам. Фоновый пробег от навигатора (после его обновления). STAG — пока ограниченный тест на стоянке.",16);
   readings=label("Нет импортированных показаний",22);
   liveAge=label("Нет активной телеметрии",16);
   coefficient=Double.longBitsToDouble(prefs.getLong("coef",Double.doubleToLongBits(0)));
@@ -50,18 +51,25 @@ public final class MainActivity extends Activity {
   reference=number("Эталонный расход за сеанс, л/ч");
   button("Калибровать по эталону").setOnClickListener(v->{try{if(liveThread!=null||lastTotal==null||lastTotal.seconds<10||lastTotal.gapSeconds>1||lastTotal.gasSeconds<lastTotal.seconds-0.001)throw new IllegalArgumentException();coefficient=FuelModel.calibrate(value(reference),lastTotal.meanRate());prefs.edit().putLong("coef",Double.doubleToLongBits(coefficient)).apply();showEstimate(lastTotal,Double.NaN);reference.setText("");}catch(Exception e){error(e);}});
   button("Сбросить калибровку").setOnClickListener(v->{coefficient=0;prefs.edit().remove("coef").apply();showEstimate(lastTotal,Double.NaN);});
+  label("Пробег OBD навигатора",22).setTextColor(GREEN);
+  obdStatus=label("Запись выключена",22);
+  button("Начать / продолжить запись пробега в фоне").setOnClickListener(v->{if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},51);return;}startForegroundService(new Intent(this,ObdMonitorService.class));renderObd();});
+  button("Остановить запись пробега").setOnClickListener(v->{stopService(new Intent(this,ObdMonitorService.class));renderObd();});
+  button("Сбросить записанный пробег").setOnClickListener(v->{if(ObdMonitorService.active){Toast.makeText(this,"Сначала остановите запись",0).show();return;}new android.app.AlertDialog.Builder(this).setMessage("Сбросить пробег OBD и отметки пропусков?").setNegativeButton("Отмена",null).setPositiveButton("Сбросить",(d,w)->{prefs.edit().remove("obd_m").remove("obd_gaps").apply();renderObd();}).show();});
   label("Расход по фактической заправке",22).setTextColor(GREEN);
   label("Введите пробег и объём газа между заправками до одинакового уровня. Если часть пути на бензине, учитывайте это при оценке.",15);
   km=number("Пробег, км");litres=number("Заправлено, л");
+  button("Подставить записанный пробег OBD").setOnClickListener(v->{double d=Double.longBitsToDouble(prefs.getLong("obd_m",0))/1000;if(d<=0||prefs.getLong("obd_gaps",0)>0){Toast.makeText(this,"Нет полного пробега без пропусков; введите пробег одометра",1).show();return;}km.setText(String.format(Locale.ROOT,"%.3f",d));});
   average=label("— л/100 км",32);average.setTextColor(GREEN);
   button("Рассчитать и сохранить").setOnClickListener(v->saveFill());
   history=label("",16);refresh();
   button("Очистить историю").setOnClickListener(v->new android.app.AlertDialog.Builder(this).setMessage("Удалить записи заправок?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{prefs.edit().remove("fills").apply();refresh();}).show());
-  label("Расчёт по модели относится только к записанным интервалам. Счётчики STAG не считаются литрами. Для среднего по поездке пока используйте фактические заправки и пробег.",14);
+  label("Расчёт по модели относится только к записанным интервалам. Счётчики STAG не считаются литрами. Для среднего расхода используйте заправки и полный пробег. Фоновой записи газа пока нет.",14);
   String last=prefs.getString("last","");if(!last.isEmpty())readings.setText(last);
  }
- @Override protected void onStart(){super.onStart();visible=true;}
- @Override protected void onStop(){visible=false;cancelRead();super.onStop();}
+ @Override protected void onStart(){super.onStart();visible=true;uiHandler.removeCallbacks(obdUi);uiHandler.post(obdUi);}
+ @Override protected void onStop(){visible=false;uiHandler.removeCallbacks(obdUi);cancelRead();super.onStop();}
+ private void renderObd(){if(obdStatus==null)return;double d=Double.longBitsToDouble(prefs.getLong("obd_m",0))/1000;long age=android.os.SystemClock.elapsedRealtime()-prefs.getLong("obd_at",0);double speed=Double.longBitsToDouble(prefs.getLong("obd_speed",Double.doubleToLongBits(Double.NaN)));String status=ObdMonitorService.active?prefs.getString("obd_state","Ожидание навигатора"):"Запись выключена";if(ObdMonitorService.active&&(age<0||age>3500))status="Нет свежего ответа навигатора";obdStatus.setText(status+"\nПробег: "+fmt(d)+" км • разрывы: "+prefs.getLong("obd_gaps",0)+(ObdMonitorService.active&&age>=0&&age<=3500&&Double.isFinite(speed)?"\nСкорость OBD: "+fmt(speed)+" км/ч":""));}
  private void cancelRead(){cancelled=true;java.lang.Process p=liveProcess;if(p!=null)p.destroy();}
  private void startRead(){
   if(!visible||liveThread!=null)return;cancelled=false;lastFrameMs=0;liveFrames=0;liveModel=new FuelModel.Accumulator();liveAge.setText("Ожидание первого пакета");uiHandler.removeCallbacks(ticker);liveButton.setText("Остановить тест");readings.setText("Подключение STAG. Не начинайте движение.");
