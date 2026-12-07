@@ -52,7 +52,7 @@ public final class StagMonitorService extends Service {
  }
  private void publish(String state,boolean fresh){
   FuelModel.Total t=model.total;
-  prefs.edit().putString("stag_state",state).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
+  prefs.edit().putInt("gc_model",1).putString("stag_state",state).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
    .putLong("stag_exposure",Double.doubleToLongBits(t.exposure)).putLong("stag_seconds",Double.doubleToLongBits(t.seconds)).putLong("stag_gaps",Double.doubleToLongBits(t.gapSeconds)).putLong("stag_gas_seconds",Double.doubleToLongBits(t.gasSeconds))
    .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest).apply();
  }
@@ -80,7 +80,7 @@ public final class StagMonitorService extends Service {
     long age=lastFrame-prefs.getLong("obd_at",0);
     boolean obd=ObdMonitorService.active&&age>=0&&age<=3500&&Double.isFinite(speed)&&speed>=0&&speed<=250;
     trip.add(now,rate,s.mode,Double.longBitsToDouble(prefs.getLong("obd_m",0)),prefs.getLong("obd_gaps",0),obd);
-    latest=(s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
+    latest=(s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
     byte[] line=("LIVE_OK "+model.total.frames+" uptime="+String.format(Locale.ROOT,"%.3f",now)+"\nFRAME cmd=94 len=109 CHECKSUM_OK hex="+hex+"\n").getBytes(StandardCharsets.UTF_8);
     if(logBytes+line.length>3500000){journal.close();journal=openFileOutput(JOURNAL,MODE_PRIVATE);logBytes=0;}
     journal.write(line);logBytes+=line.length;publish("STAG подключён",true);
