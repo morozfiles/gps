@@ -11,7 +11,8 @@ import java.util.*;
 import org.json.*;
 
 public final class MainActivity extends Activity {
- private TextView readings,average,history,liveAge,estimated,obdStatus;
+ private TextView readings,average,history,liveAge,estimated,obdStatus,dashAvg,dashInstant,dashStatus;
+ private LinearLayout details;
  private final Runnable obdUi=new Runnable(){public void run(){renderObd();if(visible)uiHandler.postDelayed(this,1000);}};
  private EditText reference;
  private FuelModel.Total lastTotal;
@@ -21,7 +22,7 @@ public final class MainActivity extends Activity {
  private long lastFrameMs;
  private int liveFrames;
  private final android.os.Handler uiHandler=new android.os.Handler(android.os.Looper.getMainLooper());
- private final Runnable ticker=new Runnable(){public void run(){if(liveThread!=null&&visible){if(liveFrames>=40){liveAge.setText("Все пакеты получены • завершение соединения");}else if(lastFrameMs>0){long age=android.os.SystemClock.elapsedRealtime()-lastFrameMs;liveAge.setText("Возраст последнего пакета: "+(age/1000)+" с"+(age>3000?" • данные устарели":""));}uiHandler.postDelayed(this,1000);}}};
+ private final Runnable ticker=new Runnable(){public void run(){if(liveThread!=null&&visible){if(liveFrames>=40){if(dashInstant!=null)dashInstant.setText("— л/ч");liveAge.setText("Все пакеты получены • завершение соединения");}else if(lastFrameMs>0){long age=android.os.SystemClock.elapsedRealtime()-lastFrameMs;if(age>3000&&dashInstant!=null)dashInstant.setText("— л/ч");liveAge.setText("Возраст последнего пакета: "+(age/1000)+" с"+(age>3000?" • данные устарели":""));}uiHandler.postDelayed(this,1000);}}};
  private Button liveButton;
  private volatile boolean visible, cancelled;
  private volatile java.lang.Process liveProcess;
@@ -35,8 +36,17 @@ public final class MainActivity extends Activity {
  private EditText number(String hint){EditText e=new EditText(this);e.setHint(hint);e.setInputType(8194);e.setSingleLine(true);root.addView(e);return e;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(0xff12181c);root.setPadding(28,16,28,28);scroll.addView(root);setContentView(scroll);
-  label("STAG LPG Monitor • 0.5",27).setTextColor(GREEN);
-  label("Монитор STAG • Barracuda 120. Чтение на стоянке, расчёт по заправкам. Фоновый пробег от навигатора (после его обновления). STAG — пока ограниченный тест на стоянке.",16);
+  label("STAG LPG Monitor • 0.6",27).setTextColor(GREEN);
+  LinearLayout dashboard=new LinearLayout(this);dashboard.setOrientation(0);root.addView(dashboard);
+  dashAvg=tile(dashboard,"СРЕДНИЙ РАСХОД","— л/100 км");
+  dashInstant=tile(dashboard,"МГНОВЕННЫЙ РАСХОД","— л/ч");
+  dashStatus=label("Соединения расходомера выключены",16);
+  LinearLayout actions=new LinearLayout(this);actions.setOrientation(0);root.addView(actions);
+  Button start=new Button(this);start.setText("Подключить");actions.addView(start,new LinearLayout.LayoutParams(0,-2,1));start.setOnClickListener(v->connectionDialog());
+  Button stop=new Button(this);stop.setText("Отключить всё");actions.addView(stop,new LinearLayout.LayoutParams(0,-2,1));stop.setOnClickListener(v->{cancelRead();stopService(new Intent(this,ObdMonitorService.class));dashInstant.setText("— л/ч");dashStatus.setText("Остановка соединений расходомера");});
+  button("Калибровка и настройки").setOnClickListener(v->{details.setVisibility(details.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);});
+  details=new LinearLayout(this);details.setOrientation(1);details.setVisibility(View.GONE);root.addView(details);root=details;
+  label("Barracuda 120 • STAG: тест на стоянке; пробег OBD: фоновый мониторинг.",16);
   readings=label("Нет импортированных показаний",22);
   liveAge=label("Нет активной телеметрии",16);
   coefficient=Double.longBitsToDouble(prefs.getLong("coef",Double.doubleToLongBits(0)));
@@ -53,10 +63,10 @@ public final class MainActivity extends Activity {
   button("Сбросить калибровку").setOnClickListener(v->{coefficient=0;prefs.edit().remove("coef").apply();showEstimate(lastTotal,Double.NaN);});
   label("Пробег OBD навигатора",22).setTextColor(GREEN);
   obdStatus=label("Запись выключена",22);
-  button("Начать / продолжить запись пробега в фоне").setOnClickListener(v->{if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},51);return;}startForegroundService(new Intent(this,ObdMonitorService.class));renderObd();});
+  button("Выбрать источник OBD").setOnClickListener(v->connectionDialog());
   button("Остановить запись пробега").setOnClickListener(v->{stopService(new Intent(this,ObdMonitorService.class));renderObd();});
   button("Сбросить записанный пробег").setOnClickListener(v->{if(ObdMonitorService.active){Toast.makeText(this,"Сначала остановите запись",0).show();return;}new android.app.AlertDialog.Builder(this).setMessage("Сбросить пробег OBD и отметки пропусков?").setNegativeButton("Отмена",null).setPositiveButton("Сбросить",(d,w)->{prefs.edit().remove("obd_m").remove("obd_gaps").apply();renderObd();}).show();});
-  label("Расход по фактической заправке",22).setTextColor(GREEN);
+  label("Расход по фактической заправке (средний на главном экране)",22).setTextColor(GREEN);
   label("Введите пробег и объём газа между заправками до одинакового уровня. Если часть пути на бензине, учитывайте это при оценке.",15);
   km=number("Пробег, км");litres=number("Заправлено, л");
   button("Подставить записанный пробег OBD").setOnClickListener(v->{double d=Double.longBitsToDouble(prefs.getLong("obd_m",0))/1000;if(d<=0||prefs.getLong("obd_gaps",0)>0){Toast.makeText(this,"Нет полного пробега без пропусков; введите пробег одометра",1).show();return;}km.setText(String.format(Locale.ROOT,"%.3f",d));});
@@ -69,7 +79,10 @@ public final class MainActivity extends Activity {
  }
  @Override protected void onStart(){super.onStart();visible=true;uiHandler.removeCallbacks(obdUi);uiHandler.post(obdUi);}
  @Override protected void onStop(){visible=false;uiHandler.removeCallbacks(obdUi);cancelRead();super.onStop();}
- private void renderObd(){if(obdStatus==null)return;double d=Double.longBitsToDouble(prefs.getLong("obd_m",0))/1000;long age=android.os.SystemClock.elapsedRealtime()-prefs.getLong("obd_at",0);double speed=Double.longBitsToDouble(prefs.getLong("obd_speed",Double.doubleToLongBits(Double.NaN)));String status=ObdMonitorService.active?prefs.getString("obd_state","Ожидание навигатора"):"Запись выключена";if(ObdMonitorService.active&&(age<0||age>3500))status="Нет свежего ответа навигатора";obdStatus.setText(status+"\nПробег: "+fmt(d)+" км • разрывы: "+prefs.getLong("obd_gaps",0)+(ObdMonitorService.active&&age>=0&&age<=3500&&Double.isFinite(speed)?"\nСкорость OBD: "+fmt(speed)+" км/ч":""));}
+ private TextView tile(LinearLayout parent,String heading,String initial){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,24,14,24);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView title=new TextView(this);title.setText(heading);title.setTextSize(18);title.setGravity(Gravity.CENTER);panel.addView(title);TextView value=new TextView(this);value.setText(initial);value.setTextSize(44);value.setTextColor(GREEN);value.setGravity(Gravity.CENTER);panel.addView(value);return value;}
+ private void connectionDialog(){if(ObdMonitorService.active){Toast.makeText(this,"Сначала отключите запись OBD",0).show();return;}new android.app.AlertDialog.Builder(this).setTitle("Источник скорости OBD").setItems(new String[]{"Навигатор (не занимает Bluetooth)","Самостоятельно Vgate BLE (навигатор остановлен)"},(d,i)->{if(i==0)beginObd(null);else{EditText mac=new EditText(this);mac.setSingleLine(true);mac.setHint("AA:BB:CC:DD:EE:FF");mac.setText(prefs.getString("direct_mac",""));new android.app.AlertDialog.Builder(this).setTitle("Vgate iCar Pro 2S").setMessage("Остановите навигатор и другие приложения OBD. Введите BLE MAC именно своего адаптера. Режим экспериментальный, первая проверка только на стоянке.").setView(mac).setNegativeButton("Отмена",null).setPositiveButton("Подключить",(x,y)->{String address=mac.getText().toString().trim().toUpperCase(Locale.ROOT);if(!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(address)){Toast.makeText(this,"Неверный адрес",0).show();return;}prefs.edit().putString("direct_mac",address).apply();beginObd(address);}).show();}}).show();}
+ private void beginObd(String mac){java.util.ArrayList<String> perms=new java.util.ArrayList<>();if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED)perms.add("android.permission.POST_NOTIFICATIONS");if(mac!=null&&android.os.Build.VERSION.SDK_INT>=31&&checkSelfPermission("android.permission.BLUETOOTH_CONNECT")!=android.content.pm.PackageManager.PERMISSION_GRANTED)perms.add("android.permission.BLUETOOTH_CONNECT");if(!perms.isEmpty()){requestPermissions(perms.toArray(new String[0]),51);Toast.makeText(this,"Разрешите доступ, затем нажмите Подключить снова",1).show();return;}Intent i=new Intent(this,ObdMonitorService.class);if(mac!=null)i.putExtra("direct_address",mac);startForegroundService(i);}
+ private void renderObd(){if(obdStatus==null)return;double d=Double.longBitsToDouble(prefs.getLong("obd_m",0))/1000;long age=android.os.SystemClock.elapsedRealtime()-prefs.getLong("obd_at",0);double speed=Double.longBitsToDouble(prefs.getLong("obd_speed",Double.doubleToLongBits(Double.NaN)));String status=ObdMonitorService.active?prefs.getString("obd_state","Ожидание навигатора"):"Запись выключена";if(ObdMonitorService.active&&(age<0||age>3500))status="Нет свежего ответа навигатора";if(dashStatus!=null)dashStatus.setText(status+" • "+fmt(d)+" км"+(liveThread!=null?" • STAG: тест":""));if(liveThread!=null&&Double.isFinite(speed)&&age>=0&&age<=3500&&speed>1)cancelRead();obdStatus.setText(status+"\nПробег: "+fmt(d)+" км • разрывы: "+prefs.getLong("obd_gaps",0)+(ObdMonitorService.active&&age>=0&&age<=3500&&Double.isFinite(speed)?"\nСкорость OBD: "+fmt(speed)+" км/ч":""));}
  private void cancelRead(){cancelled=true;java.lang.Process p=liveProcess;if(p!=null)p.destroy();}
  private void startRead(){
   if(!visible||liveThread!=null)return;cancelled=false;lastFrameMs=0;liveFrames=0;liveModel=new FuelModel.Accumulator();liveAge.setText("Ожидание первого пакета");uiHandler.removeCallbacks(ticker);liveButton.setText("Остановить тест");readings.setText("Подключение STAG. Не начинайте движение.");
@@ -97,7 +110,7 @@ public final class MainActivity extends Activity {
   },"LPG-parked-read");liveThread=t;t.start();uiHandler.post(ticker);
  }
  private void showEstimate(FuelModel.Total total,double rate){
-  if(total==null){estimated.setText("Расчётный расход: нет данных");return;}
+  if(dashInstant!=null){double flow=FuelModel.lph(coefficient,rate);dashInstant.setText(Double.isFinite(flow)&&liveThread!=null?fmt(flow)+" л/ч":"— л/ч");}if(total==null){estimated.setText("Расчётный расход: нет данных");return;}
   String s="Учтённая телеметрия: "+fmt(total.seconds)+" с";
   if(total.gapSeconds>0)s+=" • пропуски "+fmt(total.gapSeconds)+" с";
   if(coefficient>0&&total.seconds>0){s+="\nРасчётный средний за сеанс: "+fmt(FuelModel.lph(coefficient,total.meanRate()))+" л/ч\nГаз за учтённый интервал: "+String.format(Locale.ROOT,"%.4f",total.litres(coefficient))+" л";if(Double.isFinite(rate))s+="\nРасчётный мгновенный: "+fmt(FuelModel.lph(coefficient,rate))+" л/ч";}
@@ -111,6 +124,6 @@ public final class MainActivity extends Activity {
  private JSONArray fills(){try{return new JSONArray(prefs.getString("fills","[]"));}catch(Exception e){return new JSONArray();}}
  private void saveFill(){try{double k=value(km),l=value(litres);Decoder.average(l,k);if(k>100000||l>10000)throw new IllegalArgumentException("Проверьте значения");JSONArray a=fills();a.put(new JSONObject().put("km",k).put("l",l));prefs.edit().putString("fills",a.toString()).apply();km.setText("");litres.setText("");refresh();}catch(Exception e){error(e);}}
  private String fmt(double x){return String.format(Locale.forLanguageTag("ru"),"%.2f",x);}
- private void refresh(){JSONArray a=fills();double k=0,l=0;StringBuilder sb=new StringBuilder("История заправок\n");for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o==null)continue;double x=o.optDouble("km"),y=o.optDouble("l");if(!Double.isFinite(x)||!Double.isFinite(y)||x<=0||y<0)continue;k+=x;l+=y;if(i>=a.length()-20)sb.append(fmt(x)).append(" км / ").append(fmt(y)).append(" л = ").append(fmt(Decoder.average(y,x))).append(" л/100 км\n");}if(k>0){average.setText(fmt(Decoder.average(l,k))+" л/100 км");sb.append("Итого: ").append(fmt(k)).append(" км, ").append(fmt(l)).append(" л");}else average.setText("— л/100 км");history.setText(sb.toString());}
+ private void refresh(){JSONArray a=fills();double k=0,l=0;StringBuilder sb=new StringBuilder("История заправок\n");for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o==null)continue;double x=o.optDouble("km"),y=o.optDouble("l");if(!Double.isFinite(x)||!Double.isFinite(y)||x<=0||y<0)continue;k+=x;l+=y;if(i>=a.length()-20)sb.append(fmt(x)).append(" км / ").append(fmt(y)).append(" л = ").append(fmt(Decoder.average(y,x))).append(" л/100 км\n");}if(k>0){average.setText(fmt(Decoder.average(l,k))+" л/100 км");if(dashAvg!=null)dashAvg.setText(fmt(Decoder.average(l,k))+" л/100 км");sb.append("Итого: ").append(fmt(k)).append(" км, ").append(fmt(l)).append(" л");}else {average.setText("— л/100 км");if(dashAvg!=null)dashAvg.setText("— л/100 км");}history.setText(sb.toString());}
  private void error(Exception e){Toast.makeText(this,"Не удалось: "+(e instanceof IllegalArgumentException?"проверьте введённые данные":e.getClass().getSimpleName()),Toast.LENGTH_LONG).show();}
 }
