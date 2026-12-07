@@ -7,6 +7,9 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.os.*;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
@@ -33,6 +36,14 @@ public final class FuelBarService extends AccessibilityService {
  }
  private double number(String key,double fallback){return Double.longBitsToDouble(prefs.getLong(key,Double.doubleToLongBits(fallback)));}
  private int limit(int value,int low,int high){return Math.max(low,Math.min(high,value));}
+ private static CharSequence styledText(String text){
+  int start=OverlayText.distanceUnitStart(text);
+  if(start<0)return text;
+  SpannableString styled=new SpannableString(text);
+  styled.setSpan(new RelativeSizeSpan(OverlayText.LITRE_SCALE),start,start+2,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+  styled.setSpan(new RelativeSizeSpan(OverlayText.DISTANCE_SCALE),start+2,start+"л/100 км".length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+  return styled;
+ }
  private void update(){
   long now=SystemClock.elapsedRealtime();
   PowerManager power=getSystemService(PowerManager.class);
@@ -63,7 +74,7 @@ public final class FuelBarService extends AccessibilityService {
    TextView t=new TextView(this);
    t.setTextColor(Color.WHITE);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
    t.setIncludeFontPadding(false);t.setSingleLine(true);t.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
-   t.setTextSize(TypedValue.COMPLEX_UNIT_PX,font);t.setText(text);t.setPadding(0,0,0,0);
+   t.setTextSize(TypedValue.COMPLEX_UNIT_PX,font);t.setText(styledText(text));t.setPadding(0,0,0,0);
    WindowManager.LayoutParams p=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,height,
     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -74,7 +85,7 @@ public final class FuelBarService extends AccessibilityService {
    wm.addView(t,p);view=t;lp=p;
   }else{
    if(Math.abs(view.getTextSize()-font)>0.1f)view.setTextSize(TypedValue.COMPLEX_UNIT_PX,font);
-   if(!text.contentEquals(view.getText()))view.setText(text);
+   if(!text.contentEquals(view.getText()))view.setText(styledText(text));
    if(lp.x!=x||lp.y!=y||lp.height!=height){lp.x=x;lp.y=y;lp.height=height;wm.updateViewLayout(view,lp);}
   }
  }

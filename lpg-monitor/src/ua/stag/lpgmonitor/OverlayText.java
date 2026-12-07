@@ -12,5 +12,8 @@ final class OverlayText {
     :String.format(Locale.US,"%.1f л/100 км",per);
   return mode==2?primary+"  "+hourly:primary;
  }
+ // These ranges are shared by the Android renderer and plain Java tests.
+ static final float LITRE_SCALE=0.82f, DISTANCE_SCALE=0.62f;
+ static int distanceUnitStart(String text){return text.indexOf("л/100 км");}
  static boolean fresh(long now,long at,long max){return at>0&&now>=at&&now-at<=max;}
 }

@@ -1,5 +1,5 @@
 name: Build LPG Monitor standalone
-run-name: LPG Monitor 0.14 (${{ github.ref_name }})
+run-name: LPG Monitor 0.15 (${{ github.ref_name }})
 on:
   push:
     branches: [fyt-obd-share]
@@ -72,11 +72,11 @@ jobs:
           "$tools/aapt2" link -I "$android" --manifest lpg-monitor/AndroidManifest.xml -A lpg-monitor/assets -o lpg-out/unsigned.apk lpg-out/resources.zip
           (cd lpg-out/dex && zip -q ../unsigned.apk classes.dex)
           "$tools/zipalign" -f 4 lpg-out/unsigned.apk lpg-out/aligned.apk
-          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.14.apk lpg-out/aligned.apk
-          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.14.apk)
+          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.15.apk lpg-out/aligned.apk
+          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.15.apk)
           printf '%s\n' "$signed_info" | grep -Fi "Signer #1 certificate SHA-256 digest: 0f97878527a8c268705c3bebbf4570d78034dc26159edb56d78743cfd202784e"
       - uses: actions/upload-artifact@v4
         with:
-          name: STAG-LPG-Monitor-0.14
-          path: lpg-out/STAG-LPG-Monitor-0.14.apk
+          name: STAG-LPG-Monitor-0.15
+          path: lpg-out/STAG-LPG-Monitor-0.15.apk
           if-no-files-found: error
