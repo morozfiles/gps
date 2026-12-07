@@ -6,11 +6,12 @@ mac=142B2FD95496; sock=/dev/socket/goc_spp
 boot=$(cat /proc/sys/kernel/random/boot_id); [ -n "$boot" ] || exit 1
 lock=/data/local/tmp/fyt-remote-$boot
 (umask 077; mkdir "$lock") || { echo TEST_ALREADY_RUNNING_OR_PREVIOUS_FAILED; exit 1; }
-capture=; job=; passed=0
+capture=; job=; producer=; passed=0
 cleanup(){
+ [ -z "$producer" ] || { kill "$producer" 2>/dev/null; wait "$producer" 2>/dev/null; }
  [ -z "$job" ] || { kill "$job" 2>/dev/null; wait "$job" 2>/dev/null; }
  [ -z "$capture" ] || { kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; }
- rm -f "$lock/rx" "$lock/log" "$lock/tx" "$lock/err"
+ rm -f "$lock/rx" "$lock/log" "$lock/tx" "$lock/err" "$lock/input"
  if [ "$passed" = 1 ]; then rmdir "$lock"; fi
  echo "BLINK=$(getprop init.svc.blink) CARPLAY=$(getprop init.svc.CarplayServer)"
  echo "PARKED_TEST_OK=$passed REMOTE_RELEASE_NOT_PROVEN"
@@ -23,6 +24,8 @@ init(){ printf '\254\000\000\004\000\000\157\037'; }
 live(){ printf '\157\000\000\021\024\016\370\357\017\017\017\001\040\004\301\001\100\001\360\011\327'; }
 await_count(){ pat=$1; want=$2; for t in $(seq 1 35); do cnt=$(frames | grep -c "$pat"); [ "$cnt" -ge "$want" ] && return 0; sleep 0.12; done; return 1; }
 exec 3>&1
+fifo="$lock/input"
+mkfifo "$fifo" || exit 1
 for round in 1; do
  : > "$rx"; : > "$logs"; : > "$tx"; : > "$err"
  timeout 70 logcat -v threadtime -T 1 -s blink > "$logs" 2>&1 & capture=$!
@@ -48,10 +51,22 @@ for round in 1; do
    frames | grep '^FRAME cmd=94 len=109' | sed -n "${i}p" >&3
    sleep 0.6
   done
-  echo SESSION_OK >> "$tx"; sleep 1
- ) | timeout 65 nc -U "$sock" > "$rx" 2> "$err" & job=$!
- wait "$job"; echo "SESSION_EXIT=$?"; job=
- sleep 1
+  echo SESSION_OK >> "$tx"
+ ) > "$fifo" & producer=$!
+ nc -U "$sock" < "$fifo" > "$rx" 2> "$err" & job=$!
+ # Watch the actual owned socket process; do not wait for a 65s timeout after success.
+ for t in $(seq 1 325); do
+  grep -qx SESSION_OK "$tx" && break
+  kill -0 "$job" 2>/dev/null || break
+  kill -0 "$producer" 2>/dev/null || break
+  sleep 0.2
+ done
+ kill "$producer" 2>/dev/null; wait "$producer" 2>/dev/null; producer=
+ kill "$job" 2>/dev/null; wait "$job"; echo "SESSION_EXIT=$?"; job=
+ echo LOCAL_SOCKET_PROCESS_EXITED=1
+ sleep 2
+ # Keep only target-related disconnect observations. Do not infer remote release.
+ tail -n +$((baseline+1)) "$logs" | grep -i "$mac" | grep -i "disconnect" | tail -n 5 | sed "s/^/TARGET_DISCONNECT_LOG /"
  kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; capture=
  cat "$tx"
  echo "RX_BYTES=$(wc -c < "$rx")"
