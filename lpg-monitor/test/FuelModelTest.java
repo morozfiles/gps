@@ -10,6 +10,11 @@ public final class FuelModelTest{
  if(!(rate>0))throw new AssertionError("gas rate");
  eq(FuelModel.rate(petrol),0);
  double provisional=FuelModel.effectiveCoefficient(0);
+ double observedRate=3.05/(3600*FuelModel.LEGACY_COEFFICIENT);
+ eq(FuelModel.lph(provisional,observedRate),1.3);
+ eq(FuelModel.lph(FuelModel.effectiveCoefficient(0,0.5),observedRate),1.525);
+ eq(FuelModel.effectiveCoefficient(0.000001,0.5),0.000001);
+ eq(FuelModel.effectiveCoefficient(0,Double.NaN),provisional);
  if(!(provisional>0)||FuelModel.calibrated(0))throw new AssertionError("default must be uncalibrated");
  double estimated=FuelModel.lph(provisional,rate);
  if(!(estimated>0)||!Double.isFinite(estimated))throw new AssertionError("STAG-only hourly estimate");
