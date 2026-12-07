@@ -2,33 +2,21 @@ package ua.stag.lpgmonitor;
 import java.util.*;
 import java.util.regex.*;
 final class FuelModel {
- // Provisional physical estimate, not a measured or calibrated coefficient.
- // ALEX static-flow table, 2.3 mm (interpolated 66..75 Nl/min at 1 bar).
- // Assumptions: each raw injector unit = 0.01 ms; gas/liquid volume ratio
- // at reference conditions = 0.004; static flow approximates LPG flow.
- // Actual gas composition, pressure, test medium and injector dynamics
- // are not known. Calibrated coefficient always takes priority.
- // Provisional empirical correction from the user's expected warm idle
- // (1.3 L/h) versus the uncalibrated observed 3.05 L/h. Not a measurement.
- static final double LEGACY_COEFFICIENT=70.5/60.0*0.004*0.00001;
- static final double DEFAULT_ESTIMATE_FACTOR=1.3/3.05;
- static final double DEFAULT_COEFFICIENT=LEGACY_COEFFICIENT*DEFAULT_ESTIMATE_FACTOR;
- static double effectiveCoefficient(double c,double estimateFactor){
-  return calibrated(c)?c:LEGACY_COEFFICIENT*(Double.isFinite(estimateFactor)&&estimateFactor>=0.05&&estimateFactor<=3?estimateFactor:DEFAULT_ESTIMATE_FACTOR);
- }
+ // STAG GAS COMPUTER 0.60.1: PID_GC_INST_TIME decoder multiplies
+ // signed BE32 by 10; UI divides by (capacity.a * 10) and capacity.b,
+ // then multiplies by 3600 for L/h. The factors of ten cancel.
+ // Captured controller configuration PID 0x7C, 2026-12-05:
+ // 00 15 49 E9 00 2D, from checksum-verified 0x96 response.
+ static final int CAPACITY_A=1395177,CAPACITY_B=45;
+ static final double DEFAULT_COEFFICIENT=1.0/((double)CAPACITY_A*CAPACITY_B);
  static boolean calibrated(double c){return Double.isFinite(c)&&c>0;}
  static double effectiveCoefficient(double c){return calibrated(c)?c:DEFAULT_COEFFICIENT;}
  static double instantPer100(double lph,double kmh){
   return Double.isFinite(lph)&&lph>=0&&Double.isFinite(kmh)&&kmh>=3&&kmh<=250?100*lph/kmh:Double.NaN;
  }
-
- // Empirical exposure index, not a physical volume. No assumption about raw time scale.
  static double rate(Decoder.Sample s){
-  if(s.rpm>9000||s.rpm<0)return Double.NaN;
-  if(s.mode==1)return 0;
-  if(s.mode!=10)return Double.NaN;
-  long sum=0;for(long x:s.gas){if(x>100000)return Double.NaN;sum+=x;}
-  return sum*s.rpm/120.0;
+  // Use native GC instant time directly, not injector duration or RPM.
+  return s.gcInstant>=0?(double)s.gcInstant:Double.NaN;
  }
  static final class Total{
   double exposure,seconds,gapSeconds,gasSeconds;int intervals,frames;
