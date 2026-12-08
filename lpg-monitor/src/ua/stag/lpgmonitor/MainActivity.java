@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.19",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.20",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -72,14 +72,15 @@ public final class MainActivity extends Activity {
   ArrayList<String> missing=new ArrayList<>();
   if(checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)missing.add(android.Manifest.permission.BLUETOOTH_CONNECT);
   if(checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN)!=PackageManager.PERMISSION_GRANTED)missing.add(android.Manifest.permission.BLUETOOTH_SCAN);
+  if(checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){missing.add(android.Manifest.permission.ACCESS_FINE_LOCATION);missing.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);}
   if(!missing.isEmpty()){requestPermissions(missing.toArray(new String[0]),52);return;}
   showGateway(start);
  }
  private void showGateway(boolean start){
   if(isFinishing()||isDestroyed())return;
   if(obdPicker!=null)obdPicker.close();
-  obdPicker=new ObdPicker(this,prefs.getString("direct_mac",""),prefs.getString("direct_name",""),(address,name)->{
-   prefs.edit().putString("direct_mac",address).putString("direct_name",name).apply();refresh();
+  obdPicker=new ObdPicker(this,prefs.getString("direct_mac",""),prefs.getString("direct_name",""),prefs.getString("direct_transport","BLE"),(address,name,transport)->{
+   prefs.edit().putString("direct_mac",address).putString("direct_name",name).putString("direct_transport",transport).apply();refresh();
    if(start)confirm(1,address);else toast(address.isEmpty()?"Резерв OBD отключён":"Адаптер сохранён: "+name);
   });
   obdPicker.show();
@@ -109,7 +110,7 @@ public final class MainActivity extends Activity {
    String saved=prefs.getString("direct_mac","");
    if(BluetoothAdapter.checkBluetoothAddress(saved)){
     String name=prefs.getString("direct_name","");
-    new AlertDialog.Builder(this).setTitle("Резервный OBD").setMessage("Выбран: "+(name.isEmpty()?saved:name)+"\nИспользуется только при отсутствии скорости навигатора и GPS.").setNegativeButton("Отмена",null).setNeutralButton("Другой адаптер",(x,y)->openGateway(true)).setPositiveButton("Подключить",(x,y)->confirm(1,saved)).show();
+    new AlertDialog.Builder(this).setTitle("Резервный OBD").setMessage("Выбран: "+(name.isEmpty()?saved:name)+" ["+prefs.getString("direct_transport","BLE")+"]\nИспользуется только при отсутствии скорости навигатора и GPS.").setNegativeButton("Отмена",null).setNeutralButton("Другой адаптер",(x,y)->openGateway(true)).setPositiveButton("Подключить",(x,y)->confirm(1,saved)).show();
    }else openGateway(true);
   }).show();
  }
@@ -176,7 +177,7 @@ public final class MainActivity extends Activity {
   telemetry.setText(prefs.getString("stag_latest","Нет кадров")+"\nКадров: "+prefs.getInt("stag_frames",0)+" • учтено STAG: "+fmt(num("stag_seconds",0))+" с\nПропуски STAG: "+fmt(num("stag_gaps",0))+" с • неполное покрытие скорости: "+fmt(uncovered)+" с\nПробег GPS/навигатор/OBD: "+fmt(num("obd_m",0)/1000)+" км");
   calStatus.setText(calibrated?"Коэффициент сохранён • расчётные литры за сеанс: "+fmt(c*num("stag_exposure",0)):"Штатная формула STAG, параметры 0x7C из журнала от 05.12.2026. Дополнительная калибровка не задана.");
   history.setText(h.toString());
-  if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)));}
+  if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}
  }
  @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==2&&result==RESULT_OK&&data!=null&&data.getData()!=null){try(InputStream in=openFileInput(StagMonitorService.JOURNAL);OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);toast("Журнал сохранён");}catch(Exception e){toast("Не удалось сохранить журнал");}}}
 }

@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class ObdMonitorService extends Service {
  private final SpeedMux tracker=new SpeedMux();
- private DirectObd direct;private String directAddress;private long nextDirect;
+ private DirectObd direct;private String directAddress,directTransport;private long nextDirect;
  private HandlerThread thread;private Handler worker;private volatile boolean running;
  private LocationManager lm;private SpeedMux.Sample gps;
  private boolean asleep;private long sleepClock=-1;
@@ -111,9 +111,9 @@ public final class ObdMonitorService extends Service {
    closeDirect();state=nav==SpeedMux.ACTIVE?"Навигатор работает • Vgate освобождён, ожидаем скорость":"Проверяем состояние навигатора • OBD не перехватываем";
   }else if(directAddress!=null&&!directAddress.isEmpty()){
    if(direct!=null&&direct.isClosed()){state=direct.state();direct=null;nextDirect=now+12000;}
-   if(direct==null&&now>=nextDirect){direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress);nextDirect=now+12000;}
+   if(direct==null&&now>=nextDirect){direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress,directTransport);nextDirect=now+12000;}
    if(direct!=null){state=direct.state();double v=direct.speed();if(SpeedMux.speedOK(v))d=new SpeedMux.Sample(SpeedMux.OBD,direct.epoch(),v,direct.sampleTime());}
-  }else state="Нет GPS/навигатора • не задан MAC Vgate";
+  }else state="Нет GPS/навигатора • не выбран Vgate";
   now=SystemClock.elapsedRealtime();
   SpeedMux.Sample chosen=SpeedMux.choose(now,g,n,d,nav);
   tracker.accept(chosen,now);
@@ -129,6 +129,7 @@ public final class ObdMonitorService extends Service {
   android.content.SharedPreferences p=getSharedPreferences("lpg",0);
   directAddress=i==null?p.getString("direct_mac",""):i.getStringExtra("direct_address");
   if(directAddress==null)directAddress=p.getString("direct_mac","");
+  directTransport=ObdTransport.normalize(p.getString("direct_transport","BLE"));
   Intent stop=new Intent(this,ObdMonitorService.class).setAction("STOP");
   PendingIntent pi=PendingIntent.getService(this,1,stop,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   PendingIntent po=PendingIntent.getActivity(this,2,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
