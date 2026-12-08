@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class ObdMonitorService extends Service {
  private final SpeedMux tracker=new SpeedMux();
- private DirectObd direct;private String directAddress,directTransport;private long nextDirect;private String lastDirectState="Ожидание Vgate";
+ private DirectObd direct;private String directAddress,directTransport;private final SpeedMux.FallbackGate gate=new SpeedMux.FallbackGate();private String lastDirectState="Ожидание Vgate";
  private HandlerThread thread;private Handler worker;private volatile boolean running;
  private LocationManager lm;private SpeedMux.Sample gps;
  private boolean asleep;private long sleepClock=-1,lastDurableWrite;private volatile boolean gpsAllowed;
@@ -32,7 +32,15 @@ public final class ObdMonitorService extends Service {
   @Override public void onLocationChanged(Location l){
    double speed=l.getSpeed()*3.6;
    boolean good=l.hasSpeed()&&SpeedMux.speedOK(speed)&&(!l.hasSpeedAccuracy()||l.getSpeedAccuracyMetersPerSecond()<=5);
-   gps=good?new SpeedMux.Sample(SpeedMux.GPS,"gps",speed,l.getElapsedRealtimeNanos()/1000000L):null;
+   // Keep the last real measurement through isolated unusable packets,
+   // never refresh its timestamp artificially. Zero is a valid speed.
+   long now=SystemClock.elapsedRealtime(),at=l.getElapsedRealtimeNanos()/1000000L;
+   if(good){
+    SpeedMux.Sample candidate=new SpeedMux.Sample(SpeedMux.GPS,"gps",speed,at);
+    if(candidate.valid(now)&&(gps==null||at>=gps.at))gps=candidate;
+   }
+   // An impossible explicit velocity is not a valid position/speed sample.
+   else if(l.hasSpeed()&&!SpeedMux.speedOK(speed))gps=null;
   }
   @Override public void onProviderDisabled(String provider){gps=null;}
   @Override public void onProviderEnabled(String provider){}
@@ -73,17 +81,17 @@ public final class ObdMonitorService extends Service {
    }
   },"LPG-nav-status").start();
  }
- private void closeDirect(){if(direct!=null){direct.close();direct=null;}nextDirect=0;}
+ private void closeDirect(){if(direct!=null){direct.close();direct=null;gate.attempted(SystemClock.elapsedRealtime());}}
  private final Runnable poll=new Runnable(){public void run(){
   if(!running)return;
   long now=SystemClock.elapsedRealtime();
   long clock=now-SystemClock.uptimeMillis();
   if(!interactive()){
-   if(!asleep){closeDirect();gps=null;tracker.accept(null,now);asleep=true;if(lm!=null)try{lm.removeUpdates(listener);}catch(Exception ignored){}}
+   if(!asleep){closeDirect();gate.resetLoss();gps=null;tracker.accept(null,now);asleep=true;if(lm!=null)try{lm.removeUpdates(listener);}catch(Exception ignored){}}
    saveDistance(false,null,"Сон магнитолы");
    sleepClock=clock;worker.postDelayed(this,1000);return;
   }
-  if(asleep||ResumePolicy.slept(sleepClock,clock)){asleep=false;gps=null;closeDirect();tracker.accept(null,now);navState=SpeedMux.UNKNOWN;navChecked=0;restartGps();}
+  if(asleep||ResumePolicy.slept(sleepClock,clock)){asleep=false;gps=null;closeDirect();gate.resetLoss();tracker.accept(null,now);navState=SpeedMux.UNKNOWN;navChecked=0;restartGps();}
   sleepClock=clock;
   SpeedMux.Sample g=gps,n=null,d=null;
   boolean gpsGood=g!=null&&g.valid(now);
@@ -109,14 +117,18 @@ public final class ObdMonitorService extends Service {
   nav=now-navChecked<=2500&&navChecked>0?navState:SpeedMux.UNKNOWN;
   gpsGood=g!=null&&g.valid(now);
   if(nav==SpeedMux.INACTIVE)n=null;
+  boolean fallbackReady=gate.observe(now,g,n,nav);
   if(n!=null&&n.valid(now)){closeDirect();state="OBD нашего навигатора • приоритет";}
-  else if(gpsGood){closeDirect();state=nav==SpeedMux.ACTIVE?"GPS • ожидаем скорость навигатора":"GPS / GNSS";}
+  else if(gpsGood){closeDirect();state=(nav==SpeedMux.ACTIVE?"GPS • ожидаем скорость навигатора":"GPS / GNSS")+" • Vgate свободен";}
   else if(!SpeedMux.mayOpenObd(now,g,n,nav)){
    closeDirect();state=nav==SpeedMux.ACTIVE?"Навигатор работает • Vgate освобождён, ожидаем скорость":"Проверяем состояние навигатора • OBD не перехватываем";
+  }else if(!fallbackReady){
+   closeDirect();state="GPS/навигатор: проверяю потерю скорости • Vgate свободен ("+((gate.remaining(now)+999)/1000)+" с)";
   }else if(directAddress!=null&&!directAddress.isEmpty()){
    state=lastDirectState;
-   if(direct!=null&&direct.isClosed()){state=lastDirectState=direct.state();direct=null;nextDirect=now+12000;}
-   if(direct==null&&now>=nextDirect){direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress,directTransport);nextDirect=now+12000;}
+   if(direct!=null&&direct.isClosed()){state=lastDirectState=direct.state();direct=null;gate.attempted(now);}
+   if(direct==null&&gate.canAttempt(now)){gate.attempted(now);direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress,directTransport);}
+   if(direct==null)state=lastDirectState+" • пауза перед повтором Vgate";
    if(direct!=null){state=lastDirectState=direct.state();double v=direct.speed();if(SpeedMux.speedOK(v))d=new SpeedMux.Sample(SpeedMux.OBD,direct.epoch(),v,direct.sampleTime());}
   }else state="Нет GPS/навигатора • не выбран Vgate";
   now=SystemClock.elapsedRealtime();

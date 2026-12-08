@@ -25,6 +25,30 @@ public final class SpeedMuxTest {
   t.accept(null,4000);t.accept(null,5000);check(t.gaps==2);
   t.accept(s(SpeedMux.OBD,40,6000),6000);check(Math.abs(t.distance-60.0/3.6)<1e-8);
   check(Double.isNaN(FuelModel.instantPer100(1.3,0))&&Double.isNaN(FuelModel.instantPer100(1.3,181)));
+  // Zero-speed GPS is valid and prevents an independent connection.
+  SpeedMux.FallbackGate gate=new SpeedMux.FallbackGate();
+  for(long now=1000;now<=21000;now+=1000)
+   check(!gate.observe(now,s(SpeedMux.GPS,0,now),null,SpeedMux.INACTIVE));
+  // Repeated gaps shorter than five seconds must not cause reconnect loops.
+  for(long now=22000;now<=52000;now+=1000){
+   SpeedMux.Sample sporadic=(now%6000==4000)?s(SpeedMux.GPS,0,now):null;
+   check(!gate.observe(now,sporadic,null,SpeedMux.INACTIVE));
+  }
+  gate.resetLoss();
+  check(!gate.observe(60000,null,null,SpeedMux.INACTIVE));
+  check(!gate.observe(64999,null,null,SpeedMux.INACTIVE));
+  check(gate.observe(65000,null,null,SpeedMux.INACTIVE));
+  check(gate.canAttempt(65000));gate.attempted(65000);
+  check(!gate.observe(66000,s(SpeedMux.GPS,0,66000),null,SpeedMux.INACTIVE));
+  check(!gate.observe(67000,null,null,SpeedMux.INACTIVE));
+  check(gate.observe(72000,null,null,SpeedMux.INACTIVE));
+  check(!gate.canAttempt(76999)&&gate.canAttempt(77000));
+  check(!gate.observe(78000,null,s(SpeedMux.NAV,0,78000),SpeedMux.ACTIVE));
+  check(!gate.observe(99000,null,null,SpeedMux.ACTIVE));
+  check(!gate.observe(100000,null,null,SpeedMux.UNKNOWN));
+  check(!gate.observe(101000,null,null,SpeedMux.INACTIVE));
+  // Gate does not extend a stale GPS measurement's validity.
+  check(SpeedMux.choose(5000,s(SpeedMux.GPS,0,1000),null,null,SpeedMux.INACTIVE)==null);
   System.out.println("PASS: navigator launch priority, GPS fallback, guarded OBD, stale/180 limit, source switches and no duplicate distance");
  }
 }
