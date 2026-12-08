@@ -29,9 +29,9 @@ public final class MainActivity extends Activity {
  private Button button(LinearLayout parent,String s){Button b=new Button(this);b.setText(s);parent.addView(b);return b;}
  private EditText number(LinearLayout parent,String hint){EditText e=new EditText(this);e.setHint(hint);e.setInputType(8194);e.setSingleLine(true);parent.addView(e);return e;}
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
- @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
+ @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.21",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.22",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -43,6 +43,17 @@ public final class MainActivity extends Activity {
   gatewayLabel=label(details,"",16);
   button(details,"Выбрать OBD-адаптер Vgate").setOnClickListener(v->openGateway(false));
   button(details,"Расход в верхней панели").setOnClickListener(v->configureBar());
+  CheckBox boot=new CheckBox(this);boot.setText("Автозапуск после перезагрузки магнитолы");boot.setChecked(prefs.getBoolean(BootStart.KEY,false));details.addView(boot);
+  boot.setOnCheckedChangeListener((v,checked)->{
+   android.content.SharedPreferences.Editor e=prefs.edit().putBoolean(BootStart.KEY,checked);
+   if(checked)e.putBoolean("bar_enabled",true);
+   e.commit();
+   if(checked)toast("После загрузки: STAG + скорость. Для верхней панели нужна включённая служба специальных возможностей.");
+  });
+  label(details,"Автозапуск выключен по умолчанию. При включении запускает STAG и источники скорости в фоне, включает настройку верхней панели. Vgate подключается только при необходимости и не отбирается у навигатора. Отключить всё — до следующей загрузки. Чтобы запретить запуск и после перезагрузки, снимите галочку.",14);
+  button(details,"Разрешение GPS для автозапуска").setOnClickListener(v->{
+   new AlertDialog.Builder(this).setMessage("Для GPS сразу после загрузки Android может требовать доступ к геолокации «Разрешать всегда». Это необязательно: без него останутся OBD и навигатор. Разрешение меняется только вами в настройках Android.").setNegativeButton("Отмена",null).setPositiveButton("Настройки",(d,w)->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));}catch(Exception ex){toast("Откройте разрешения приложения вручную");}}).show();
+  });
   telemetry=label(details,"Нет телеметрии",17);
   button(details,"Сохранить журнал STAG").setOnClickListener(v->{if(StagMonitorService.active){toast("Дождитесь завершения остановки STAG");return;}if(!getFileStreamPath(StagMonitorService.JOURNAL).exists()){toast("Нет журнала");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"STAG-telemetry.txt");startActivityForResult(i,2);});
   label(details,"Калибровка расхода STAG",22).setTextColor(GREEN);
@@ -59,7 +70,12 @@ public final class MainActivity extends Activity {
   button(details,"Подставить измеренный пробег").setOnClickListener(v->{double d=num("obd_m",0)/1000;if(d<=0||prefs.getLong("obd_gaps",0)>0){toast("Измеренный пробег неполный; введите показания одометра");return;}km.setText(String.format(Locale.ROOT,"%.3f",d));});
   button(details,"Сохранить заправку").setOnClickListener(v->saveFill());
   history=label(details,"",16);
-  button(details,"Сбросить пробег").setOnClickListener(v->{if(ObdMonitorService.active||StagMonitorService.active){toast("Сначала отключите всё");return;}prefs.edit().remove("obd_m").remove("obd_gaps").apply();refresh();});
+  button(details,"Сбросить пробег и накопленный расход").setOnClickListener(v->{if(ObdMonitorService.active||StagMonitorService.active||prefs.getBoolean("resume_requested",false)){toast("Сначала отключите всё");return;}new AlertDialog.Builder(this).setMessage("Начать новый учёт пробега и расхода? Калибровка, адаптеры и история заправок сохранятся.").setNegativeButton("Отмена",null).setPositiveButton("Сбросить",(d,w)->{
+   if(ObdMonitorService.active||StagMonitorService.active||prefs.getBoolean("resume_requested",false))return;
+   android.content.SharedPreferences.Editor e=prefs.edit();
+   for(String key:new String[]{"obd_m","obd_gaps","stag_exposure","stag_seconds","stag_gaps","stag_gas_seconds","stag_frames","trip_exposure","trip_metres","trip_seconds","trip_uncovered"})e.remove(key);
+   e.commit();refresh();
+  }).show();});
   button(details,"Очистить историю заправок").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Удалить историю заправок?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{prefs.edit().remove("fills").apply();refresh();}).show());
   label(details,"До калибровки слева мгновенные л/100 км при свежей скорости, справа всегда л/ч по STAG. Используется сохранённая конфигурация расхода STAG. После калибровки слева средний за совпадающие интервалы STAG и выбранной скорости. При отсутствии скорости — л/ч либо последний средний. Скорости выше 180 км/ч не учитываются. При остановке текущие показания скрываются.",14);
   refresh();
@@ -92,12 +108,12 @@ public final class MainActivity extends Activity {
   SeekBar x=barSlider(panel,"Положение по горизонтали",850,prefs.getInt("bar_x",185),0);
   SeekBar y=barSlider(panel,"Высота (центр текста)",140,prefs.getInt("bar_y",38),10);
   SeekBar font=barSlider(panel,"Размер шрифта",53,prefs.getInt("bar_font",28),12);
-  label(panel,"Надпись без фона и без перехвата касаний. Для отображения над системной строкой включите службу STAG — верхняя панель в специальных возможностях Android. Служба не читает экран. Пример исчезнет через 30 секунд.",14);
+  label(panel,"Надпись без фона и без перехвата касаний. Для отображения над системной строкой включите службу STAG — верхняя панель в специальных возможностях Android. Служба не читает экран. Без свежих данных отображаются прочерки.",14);
   Runnable save=()->prefs.edit().putBoolean("bar_enabled",enabled.isChecked()).putInt("bar_mode",mode.getSelectedItemPosition()).putInt("bar_x",x.getProgress()).putInt("bar_y",y.getProgress()+10).putInt("bar_font",font.getProgress()+12).apply();
   ScrollView scroll=new ScrollView(this);scroll.addView(panel);
   new AlertDialog.Builder(this).setTitle("Верхняя панель").setView(scroll).setNegativeButton("Отмена",null)
    .setNeutralButton("Разрешение",(d,w)->{save.run();try{startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));}catch(Exception e){toast("Откройте специальные возможности в настройках Android");}})
-   .setPositiveButton("Сохранить / пример",(d,w)->{save.run();if(enabled.isChecked()){prefs.edit().putLong("bar_preview_until",SystemClock.elapsedRealtime()+30000).apply();if(!FuelBarService.connected)toast("Включите службу STAG — верхняя панель в специальных возможностях");}else prefs.edit().remove("bar_preview_until").apply();}).show();
+   .setPositiveButton("Сохранить",(d,w)->{save.run();prefs.edit().remove("bar_preview_until").apply();if(enabled.isChecked()&&!FuelBarService.connected)toast("Включите службу STAG — верхняя панель в специальных возможностях");}).show();
  }
  private SeekBar barSlider(LinearLayout panel,String title,int max,int value,int min){
   label(panel,title,15);SeekBar bar=new SeekBar(this);bar.setMax(max);bar.setProgress(Math.max(0,Math.min(max,value-min)));panel.addView(bar);return bar;
@@ -132,9 +148,9 @@ public final class MainActivity extends Activity {
   }catch(Exception e){toast("Восстановление: "+e.getClass().getSimpleName());}
  }
  private void startMode(int mode,String mac){
-  prefs.edit().putBoolean("resume_requested",true).putBoolean("resume_speed",mode!=2).commit();
+  prefs.edit().putInt("last_boot_count",BootStart.boot(this)).putBoolean("resume_requested",true).putBoolean("resume_speed",mode!=2).commit();
   try{if(mode!=2&&!ObdMonitorService.active){Intent i=new Intent(this,ObdMonitorService.class);if(mode==1)i.putExtra("direct_address",mac);startForegroundService(i);}
-   startForegroundService(new Intent(this,StagMonitorService.class));status.setText("Подключение...");
+   startForegroundService(new Intent(this,StagMonitorService.class).putExtra("restore",true));status.setText("Подключение...");
   }catch(Exception e){toast("Не удалось запустить: "+e.getClass().getSimpleName());}
  }
  private void stopAll(){prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).commit();if(StagMonitorService.active)startService(new Intent(this,StagMonitorService.class).setAction(StagMonitorService.STOP));stopService(new Intent(this,ObdMonitorService.class));instant.setText("—");status.setText("Остановка соединений...");}
@@ -152,7 +168,7 @@ public final class MainActivity extends Activity {
   boolean stag=StagMonitorService.active,obd=ObdMonitorService.active;
   double speed=num("obd_speed",Double.NaN),flow=FuelModel.lph(c,num("stag_rate",Double.NaN));
   boolean fresh=prefs.getBoolean("resume_requested",false)&&stag&&age>=0&&age<=3000&&prefs.getLong("stag_at",0)>0;
-  boolean speedFresh=obd&&obdAge>=0&&obdAge<=3500&&Double.isFinite(speed)&&speed>=0&&speed<=180;
+  boolean speedFresh=obd&&prefs.getLong("obd_at",0)>0&&obdAge>=0&&obdAge<=3500&&Double.isFinite(speed)&&speed>=0&&speed<=180;
   if(fresh&&Double.isFinite(flow))instant.setText(fmt(flow)+" л/ч");else instant.setText("— л/ч");
   double distance=num("trip_metres",0),exposure=num("trip_exposure",0),uncovered=num("trip_uncovered",0);
   double tripMean=calibrated&&distance>=100?100000*exposure*c/distance:Double.NaN;
@@ -173,8 +189,8 @@ public final class MainActivity extends Activity {
   String ss=prefs.getString("stag_state","STAG выключен");
   if(stag&&!fresh&&prefs.getLong("stag_at",0)>0)ss+=" • данные устарели";
   String os=obd?prefs.getString("obd_state","OBD подключение"):"OBD выключен";
-  status.setText(ss+"\n"+os+(speedFresh?" • "+fmt(speed)+" км/ч":"")+"\n"+meanLabel+" • учтено "+fmt(distance/1000)+" км");
-  telemetry.setText("OBD: "+prefs.getString("elm_detail","ещё нет ответов ELM327")+"\n"+prefs.getString("stag_latest","Нет кадров")+"\nКадров: "+prefs.getInt("stag_frames",0)+" • учтено STAG: "+fmt(num("stag_seconds",0))+" с\nПропуски STAG: "+fmt(num("stag_gaps",0))+" с • неполное покрытие скорости: "+fmt(uncovered)+" с\nПробег GPS/навигатор/OBD: "+fmt(num("obd_m",0)/1000)+" км");
+  status.setText(ss+"\n"+os+(speedFresh?" • "+fmt(speed)+" км/ч":"")+"\n"+meanLabel+" • учтено "+String.format(Locale.forLanguageTag("ru"),"%.3f",distance/1000)+" км");
+  telemetry.setText("OBD: "+prefs.getString("elm_detail","ещё нет ответов ELM327")+"\n"+prefs.getString("stag_latest","Нет кадров")+"\nКадров: "+prefs.getInt("stag_frames",0)+" • учтено STAG: "+fmt(num("stag_seconds",0))+" с\nПропуски STAG: "+fmt(num("stag_gaps",0))+" с • неполное покрытие скорости: "+fmt(uncovered)+" с\nПробег GPS/навигатор/OBD: "+String.format(Locale.forLanguageTag("ru"),"%.3f",num("obd_m",0)/1000)+" км");
   calStatus.setText(calibrated?"Коэффициент сохранён • расчётные литры за сеанс: "+fmt(c*num("stag_exposure",0)):"Штатная формула STAG, параметры 0x7C из журнала от 05.12.2026. Дополнительная калибровка не задана.");
   history.setText(h.toString());
   if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}

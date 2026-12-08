@@ -15,7 +15,11 @@ public final class ObdMonitorService extends Service {
  private DirectObd direct;private String directAddress,directTransport;private long nextDirect;private String lastDirectState="Ожидание Vgate";
  private HandlerThread thread;private Handler worker;private volatile boolean running;
  private LocationManager lm;private SpeedMux.Sample gps;
- private boolean asleep;private long sleepClock=-1;
+ private boolean asleep;private long sleepClock=-1,lastDurableWrite;private volatile boolean gpsAllowed;
+ private void saveDistance(boolean fresh,SpeedMux.Sample chosen,String state){
+  SharedPreferences.Editor e=getSharedPreferences("lpg",0).edit().putLong("obd_m",Double.doubleToLongBits(tracker.distance)).putLong("obd_gaps",tracker.gaps).putString("obd_state",state).putInt("speed_source",chosen==null?0:chosen.source).putLong("obd_speed",Double.doubleToLongBits(chosen==null?Double.NaN:chosen.speed)).putLong("obd_at",chosen==null?0:chosen.at);
+  long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
+ }
  private boolean interactive(){PowerManager pm=getSystemService(PowerManager.class);return pm!=null&&pm.isInteractive();}
  private void restartGps(){if(lm==null)return;try{lm.removeUpdates(listener);lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,500L,0f,listener,thread.getLooper());}catch(Exception ignored){}}
  private static final Uri URI=Uri.parse("content://ua.obdgps.nav.fyt7870.lpg/obd");
@@ -76,7 +80,7 @@ public final class ObdMonitorService extends Service {
   long clock=now-SystemClock.uptimeMillis();
   if(!interactive()){
    if(!asleep){closeDirect();gps=null;tracker.accept(null,now);asleep=true;if(lm!=null)try{lm.removeUpdates(listener);}catch(Exception ignored){}}
-   getSharedPreferences("lpg",0).edit().putString("obd_state","Сон магнитолы").putInt("speed_source",0).remove("obd_at").apply();
+   saveDistance(false,null,"Сон магнитолы");
    sleepClock=clock;worker.postDelayed(this,1000);return;
   }
   if(asleep||ResumePolicy.slept(sleepClock,clock)){asleep=false;gps=null;closeDirect();tracker.accept(null,now);navState=SpeedMux.UNKNOWN;navChecked=0;restartGps();}
@@ -119,7 +123,7 @@ public final class ObdMonitorService extends Service {
   SpeedMux.Sample chosen=SpeedMux.choose(now,g,n,d,nav);
   tracker.accept(chosen,now);
   if(!running)return;
-  getSharedPreferences("lpg",0).edit().putLong("obd_m",Double.doubleToLongBits(tracker.distance)).putLong("obd_gaps",tracker.gaps).putString("obd_state",state).putInt("speed_source",chosen==null?0:chosen.source).putLong("obd_speed",Double.doubleToLongBits(chosen==null?Double.NaN:chosen.speed)).putLong("obd_at",chosen==null?0:chosen.at).apply();
+  saveDistance(true,chosen,state);
   worker.removeCallbacks(this);worker.postDelayed(this,350);
  }};
  @Override public void onCreate(){super.onCreate();getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"LPG • источники скорости",NotificationManager.IMPORTANCE_LOW));}
@@ -136,6 +140,8 @@ public final class ObdMonitorService extends Service {
   PendingIntent po=PendingIntent.getActivity(this,2,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("LPG • скорость и пробег").setContentText("Навигатор → GPS → Vgate").setContentIntent(po).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",pi).build()).build();
   boolean permission=checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
+  if(i!=null&&i.getBooleanExtra("boot",false))permission=permission&&checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)==PackageManager.PERMISSION_GRANTED;
+  p.edit().remove("obd_at").remove("obd_speed").putInt("speed_source",0).commit();
   startForeground(51,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC|(permission?ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION:0));
   tracker.distance=Double.longBitsToDouble(p.getLong("obd_m",Double.doubleToLongBits(0)));
   tracker.gaps=p.getLong("obd_gaps",0);if(tracker.distance>0)tracker.gaps++;
@@ -143,6 +149,6 @@ public final class ObdMonitorService extends Service {
   if(permission)try{lm=getSystemService(LocationManager.class);if(lm!=null)lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,500L,0f,listener,thread.getLooper());}catch(Exception ignored){}
   worker.post(poll);return START_STICKY;
  }
- @Override public void onDestroy(){running=false;active=false;if(lm!=null)try{lm.removeUpdates(listener);}catch(Exception ignored){}if(navProbe!=null)navProbe.destroy();if(worker!=null){worker.removeCallbacksAndMessages(null);worker.post(this::closeDirect);}if(thread!=null)thread.quitSafely();getSharedPreferences("lpg",0).edit().putString("obd_state","Запись пробега остановлена").putInt("speed_source",0).remove("obd_at").apply();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public void onDestroy(){running=false;if(lm!=null)try{lm.removeUpdates(listener);}catch(Exception ignored){}if(navProbe!=null)navProbe.destroy();if(worker!=null){worker.removeCallbacksAndMessages(null);worker.post(()->{closeDirect();tracker.accept(null,SystemClock.elapsedRealtime());saveDistance(false,null,"Запись пробега остановлена");active=false;});}else active=false;if(thread!=null)thread.quitSafely();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  @Override public IBinder onBind(Intent i){return null;}
 }

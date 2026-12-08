@@ -48,20 +48,18 @@ public final class FuelBarService extends AccessibilityService {
   long now=SystemClock.elapsedRealtime();
   PowerManager power=getSystemService(PowerManager.class);
   KeyguardManager key=getSystemService(KeyguardManager.class);
-  boolean preview=now<prefs.getLong("bar_preview_until",0);
   if(wm==null||!prefs.getBoolean("bar_enabled",false)||power==null||!power.isInteractive()||key==null||key.isKeyguardLocked()){remove();return;}
   boolean fresh=prefs.getBoolean("resume_requested",false)&&StagMonitorService.active&&OverlayText.fresh(now,prefs.getLong("stag_at",0),3000);
-  String text="";
+  int mode=prefs.getInt("bar_mode",0);
+  String text=OverlayText.unavailable(mode);
   if(fresh){
    double saved=number("gc_coef",0),c=FuelModel.effectiveCoefficient(saved);
    double lph=FuelModel.lph(c,number("stag_rate",Double.NaN));
    double speed=ObdMonitorService.active&&OverlayText.fresh(now,prefs.getLong("obd_at",0),3500)?number("obd_speed",Double.NaN):Double.NaN;
    double distance=number("trip_metres",0),exp=number("trip_exposure",0);
    double mean=distance>=100?100000*exp*c/distance:Double.NaN;
-   text=OverlayText.format(lph,speed,FuelModel.calibrated(saved),mean,prefs.getInt("bar_mode",0));
+   text=OverlayText.format(lph,speed,FuelModel.calibrated(saved),mean,mode);
   }
-  if(text.isEmpty()&&preview)text="8.4 л/100 км";
-  if(text.isEmpty()){remove();return;}
   Rect bounds=wm.getMaximumWindowMetrics().getBounds();
   int w=bounds.width(),h=bounds.height();
   if(w<=0||h<=0){remove();return;}

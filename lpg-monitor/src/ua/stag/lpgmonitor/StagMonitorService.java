@@ -30,7 +30,7 @@ public final class StagMonitorService extends Service {
  private final TripFuel trip=new TripFuel();
  private android.content.SharedPreferences prefs;
  private Set<String> initialUsb;
- private long lastFrame;
+ private long lastFrame,lastDurableWrite,bootReadyAt;
  private String latest="";
  private double rate=Double.NaN;
  private String stopReason="Остановлено пользователем";
@@ -50,7 +50,10 @@ public final class StagMonitorService extends Service {
   }
   if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
   if(active)return START_STICKY;
-  if(intent==null||intent.getBooleanExtra("restore",false))restoreTotals();
+  restoreTotals();
+  latest=prefs.getString("stag_latest","");
+  if(intent!=null&&intent.getBooleanExtra("boot",false))bootReadyAt=SystemClock.elapsedRealtime()+12000;
+  prefs.edit().remove("stag_at").remove("stag_rate").commit();
   paused=!interactive();
   IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_SCREEN_ON);
   registerReceiver(screen,filter,Context.RECEIVER_NOT_EXPORTED);receiverRegistered=true;
@@ -71,9 +74,10 @@ public final class StagMonitorService extends Service {
  }
  private void publish(String state,boolean fresh){
   FuelModel.Total t=model.total;
-  prefs.edit().putInt("gc_model",1).putString("stag_state",state).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
+  SharedPreferences.Editor e=prefs.edit().putInt("gc_model",1).putString("stag_state",state).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
    .putLong("stag_exposure",Double.doubleToLongBits(t.exposure)).putLong("stag_seconds",Double.doubleToLongBits(t.seconds)).putLong("stag_gaps",Double.doubleToLongBits(t.gapSeconds)).putLong("stag_gas_seconds",Double.doubleToLongBits(t.gasSeconds))
-   .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest).apply();
+   .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest);
+  long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
  }
  private void supervise(){
   int failures=0;long seenWake=wakeGeneration,clock=sleepClock();boolean blocked=false,wasAsleep=paused;
@@ -87,6 +91,7 @@ public final class StagMonitorService extends Service {
     }
     clock=currentClock;wasAsleep=!awake;
     if(!ResumePolicy.shouldRun(!stop,awake)){publish("Сон магнитолы • чтение приостановлено",false);Thread.sleep(1000);continue;}
+    if(SystemClock.elapsedRealtime()<bootReadyAt){Thread.sleep(500);continue;}
     if(!ResumePolicy.retry(failures,blocked)){Thread.sleep(1000);continue;}
     ready=false;broken=false;bridgeStatus="";queue.clear();lastFrame=0;rate=Double.NaN;stopReason="";
     long before=sleepClock(),beforeWake=wakeGeneration;
