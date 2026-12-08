@@ -15,7 +15,7 @@ cleanup(){
  # Observe the target only. Closing the transport is not proof of remote SPP release.
  if [ -n "$capture" ]; then kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; capture=; fi
  : > "$lock/log"
- timeout 9 logcat -v threadtime -T 1 -s blink </dev/null > "$lock/log" 2>/dev/null & capture=$!
+ timeout 9 logcat -v threadtime -T 1 -s blink </dev/null > "$lock/log" 2>/dev/null 4>&- & capture=$!
  sleep 0.2
  baseline=$(wc -l < "$lock/log")
  if [ "$opened" = 1 ]; then exec 4>&-; fi
