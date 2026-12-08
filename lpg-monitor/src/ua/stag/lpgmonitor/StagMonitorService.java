@@ -95,7 +95,7 @@ public final class StagMonitorService extends Service {
     runReader();
     if(stop)break;
     model.discontinuity();trip.discontinuity();
-    if(!localExitVerified||stopReason.contains("SESSION_LOCKED")||stopReason.contains("DIFFERENT_BLINK")||stopReason.contains("USB изменился"))blocked=true;
+    if(!localExitVerified||releaseState.equals("TARGET_RELEASE_UNVERIFIED")||stopReason.contains("SESSION_LOCKED")||stopReason.contains("DIFFERENT_BLINK")||stopReason.contains("USB изменился"))blocked=true;
     if(model.total.frames>framesBefore)failures=0;
     failures++;
     if(!interactive()||wakeGeneration!=beforeWake||ResumePolicy.slept(before,sleepClock())){wasAsleep=true;continue;}
@@ -152,7 +152,7 @@ public final class StagMonitorService extends Service {
    if(control!=null){if(ready)try{send(control,"STOP");}catch(IOException ignored){}try{control.close();}catch(IOException ignored){}}
    java.lang.Process p=bridge;
    boolean exited=p==null;
-   if(p!=null){try{exited=p.waitFor(11000,TimeUnit.MILLISECONDS);if(!exited){p.destroy();exited=p.waitFor(2000,TimeUnit.MILLISECONDS);}}catch(Exception ignored){}}
+   if(p!=null){try{exited=p.waitFor(15000,TimeUnit.MILLISECONDS);if(!exited){p.destroy();exited=p.waitFor(2000,TimeUnit.MILLISECONDS);}}catch(Exception ignored){}}
    bridge=null;
    try{if(data!=null)data.join(1000);if(err!=null)err.join(1000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
    localExitVerified=exited&&(data==null||!data.isAlive())&&(err==null||!err.isAlive());

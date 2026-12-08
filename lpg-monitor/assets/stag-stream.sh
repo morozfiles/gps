@@ -8,18 +8,63 @@ boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ] || exit 1
 lock=/data/local/tmp/fyt-remote-$boot
 (umask 077; mkdir "$lock") || { echo SESSION_LOCKED >&2; exit 1; }
-job=; capture=; clean=0; opened=0; confirmed=0; closing=0
+job=; capture=; clean=0; opened=0; confirmed=0; closing=0; baseline=0
+# Determine a still-owned target instance from this session's lifecycle events.
+# The exact blink build uses SH + ASCII digit for one SPP instance.
+# Empty SH disconnects ALL instances and is deliberately never emitted.
+owner(){
+ tail -n +$((baseline+1)) "$lock/log" | awk -v mac="$mac" '
+ /spp_socket_on_data.*connect succeed/ {if(index($0,mac)) pending=1}
+ /on_spp_connected spp_num=[0-9]/ {n=$0;sub(/^.*spp_num=/,"",n);sub(/[^0-9].*$/,"",n);pid=$3;tid=$4}
+ /on_spp_connected [0-9A-Fa-f]+$/ {
+  if(n!="" && pid==$3 && tid==$4 && n>=5 && n<=8){
+   if(pending && index($0,mac)){slot=n;ownerpid=$3;pending=0}
+   else if(n==slot){slot=""}
+  } n=""
+ }
+ /spp_socket_on_data.*spp Connected .*id\(0x0[5-8]\)/ {
+  k=$0;sub(/^.*id\(0x0/,"",k);sub(/\).*$/,"",k)
+  if(index($0,mac)){slot=k;ownerpid=$3;pending=0}
+  else if(k==slot){slot=""}
+ }
+ /on_spp_disconnected start spp_num\([0-9]+\) addr\(/ {
+  k=$0;sub(/^.*spp_num\(/,"",k);sub(/\).*$/,"",k)
+  if(k==slot)slot=""
+ }
+ END{if(slot~/^[5-8]$/ && ownerpid~/^[0-9]+$/)print slot,ownerpid}'
+}
 cleanup(){
  [ "$closing" = 0 ] || return
  closing=1
- # Observe the target only. Closing the transport is not proof of remote SPP release.
- if [ -n "$capture" ]; then kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; capture=; fi
- : > "$lock/log"
- timeout 9 logcat -v threadtime -T 1 -s blink </dev/null > "$lock/log" 2>/dev/null 4>&- & capture=$!
- sleep 0.2
- baseline=$(wc -l < "$lock/log")
+ released=0; sent=0; slot=; ownerpid=
+ # Request targeted disconnect while the original socket is still held.
+ # The lifecycle capture must still be alive and the original blink PID unchanged.
+ if [ "$confirmed" = 1 ] && [ -n "$capture" ] && kill -0 "$capture" 2>/dev/null; then
+  set -- $(owner)
+  if [ "$#" = 2 ]; then slot=$1; ownerpid=$2; fi
+  case "$slot" in
+   5|6|7|8)
+    if [ "$(cat /proc/"$ownerpid"/comm 2>/dev/null)" = blink ] &&
+       [ "$(readlink /proc/"$ownerpid"/exe 2>/dev/null)" = /system/bin/blink ] &&
+       [ "$(getprop init.svc.blink)" = running ] &&
+       [ "$(sha256sum /system/bin/blink | cut -d ' ' -f 1)" = 3c5d996500a560fd3301f62728b8d0b2ea87e2ba3852bd285f495607575c8d7a ] &&
+       [ -c /dev/BT_serial ]; then
+     mark=$(wc -l < "$lock/log")
+     echo "RELEASE_EVENT TARGET_SLOT=$slot BLINK_PID=$ownerpid" >&2
+     # One write, no reads or terminal setting changes on this shared command port.
+     if timeout 2 sh -c 'printf "AT-SH%s\r" "$1" > /dev/BT_serial' sh "$slot" 4>&-; then
+      sent=1; echo "RELEASE_EVENT TARGET_SH_SENT slot=$slot" >&2
+      for t in $(seq 1 12); do
+       if tail -n +$((mark+1)) "$lock/log" | awk -v mac="$mac" -v slot="$slot" -v pid="$ownerpid" '$3==pid && /on_spp_disconnected start spp_num/ && index($0,"spp_num(" slot ")") && index($0,mac){yes=1} END{exit !yes}'; then released=1; break; fi
+       sleep 0.25
+      done
+      tail -n +$((mark+1)) "$lock/log" | grep -E 'ON_BLINK_SPP_DISCONNECT|Disconnecting SPP|SPP_DISCONNECT_IND|on_spp_disconnected' | tail -n 12 | while IFS= read -r line; do printf 'RELEASE_EVENT %s\n' "$line" >&2; done
+     else echo "RELEASE_EVENT TARGET_SH_WRITE_FAILED" >&2; fi
+    else echo "RELEASE_EVENT TARGET_SH_GUARD_FAILED" >&2; fi ;;
+   *) echo "RELEASE_EVENT TARGET_SLOT_UNVERIFIED" >&2 ;;
+  esac
+ fi
  if [ "$opened" = 1 ]; then exec 4>&-; fi
- # Give netcat a chance to finish on EOF, then terminate only our owned process.
  if [ -n "$job" ]; then
   for t in $(seq 1 5); do kill -0 "$job" 2>/dev/null || break; sleep 0.2; done
   if kill -0 "$job" 2>/dev/null; then kill "$job" 2>/dev/null; fi
@@ -28,14 +73,6 @@ cleanup(){
   wait "$job" 2>/dev/null
  fi
  echo LOCAL_CLOSE_DONE >&2
- released=0
- if [ "$confirmed" = 1 ]; then
-  for t in $(seq 1 10); do
-   if tail -n +$((baseline+1)) "$lock/log" | grep -i "$mac" | grep -Ei 'on_spp_disconnected|spp.*disconnected|acl.*disconnect.*(complete|success)' >/dev/null; then released=1; break; fi
-   sleep 0.4
-  done
- fi
- tail -n +$((baseline+1)) "$lock/log" | grep -i "$mac" | grep -Ei 'spp|acl|disconnect' | tail -n 12 | while IFS= read -r line; do printf 'RELEASE_EVENT %s\n' "$line" >&2; done
  [ -z "$capture" ] || { kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; }
  rm -f "$lock/input" "$lock/log"
  if [ "$clean" = 1 ] || [ "$confirmed" = 1 ]; then
@@ -49,7 +86,7 @@ trap cleanup EXIT
 trap 'exit 2' HUP INT TERM
 mkfifo "$lock/input" || exit 1
 : > "$lock/log"
-timeout 12 logcat -v threadtime -T 1 -s blink </dev/null > "$lock/log" 2>/dev/null & capture=$!
+logcat -v threadtime -T 1 -e 'spp_socket_on_data.*(connect succeed|spp Connected)|on_spp_connected|on_spp_disconnected|ON_BLINK_SPP_DISCONNECT|Disconnecting SPP|SPP_DISCONNECT_IND' -s blink </dev/null > "$lock/log" 2>/dev/null & capture=$!
 sleep 0.5
 baseline=$(wc -l < "$lock/log")
 nc -U "$sock" < "$lock/input" 2>/dev/null & job=$!
@@ -62,7 +99,6 @@ for t in $(seq 1 12); do
  kill -0 "$job" 2>/dev/null || break
  sleep 0.5
 done
-kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; capture=
 [ "$confirmed" = 1 ] || { echo NO_TARGET_CONFIRMATION >&2; exit 1; }
 sleep 0.7
 echo TARGET_READY >&2
