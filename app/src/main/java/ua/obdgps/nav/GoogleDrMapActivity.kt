@@ -2328,7 +2328,7 @@ class GoogleDrMapActivity:Activity() {
         val gpsSpeed=State.gpsSpeedKmh?.takeIf{
             now-State.gpsSpeedUpdatedElapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS
         }
-        return f.source=="GPS" && f.accuracy in 0f..30f &&
+        return f.source=="GPS" && f.accuracy in 0f..(if(BuildConfig.FYT7870_HEAD_UNIT)50f else 30f) &&
             now-f.elapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS &&
             !FytGpsFailover.shouldUseObd(gpsSpeed,obd,now-f.elapsedMs) &&
             (State.gpsSpeedKmh?:0.0)<=180.0 &&
@@ -2370,6 +2370,7 @@ class GoogleDrMapActivity:Activity() {
                     now-State.speedUpdatedElapsedMs in 0L..3500L
                 hardwareStatus.text=fytCapabilities.summary+" · OBD "+
                     (if(speedFresh)"✓" else "нет свежей скорости")+
+                    (if(State.dr)" · "+State.gpsSpoofStatus else "")+
                     (if(BuildConfig.FYT_GOOGLE_KEY_FALLBACK)
                         " · Google API: проверь доступ FYT" else "")
             }
@@ -2384,7 +2385,7 @@ class GoogleDrMapActivity:Activity() {
                 !State.dr &&
                 (BuildConfig.FYT7870_HEAD_UNIT ||
                     !AirAlerts.autoNavigationAlertActive()) &&
-                raw.accuracy in 0f..30f &&
+                raw.accuracy in 0f..(if(BuildConfig.FYT7870_HEAD_UNIT)50f else 30f) &&
                 now-raw.elapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS && gpsSpeed!=null
             val selectedSpeed=NavigationSpeedSelector.choose(
                 State.dr,gpsTrustedForSpeed,gpsSpeed,obd)
@@ -2418,7 +2419,7 @@ class GoogleDrMapActivity:Activity() {
                     (gpsSpeed?:0.0)<=180.0 &&
                     // A manual route must not snap to a confident-looking
                     // spoofed fix far away from the selected road geometry.
-                    (manualOrigin==null || route.progress(
+                    (BuildConfig.FYT7870_HEAD_UNIT || manualOrigin==null || route.progress(
                         RoutingEngine.Point(raw.lat,raw.lon)).lateralMeters<=150.0)
                 if(gnssTrusted && raw!=null)tracker.alignWithValidatedGps(raw,gpsSpeed)
                 if(shouldFinishRoute(route,raw,projected,gnssTrusted,obd,now)){

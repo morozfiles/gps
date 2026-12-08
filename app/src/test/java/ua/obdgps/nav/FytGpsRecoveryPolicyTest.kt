@@ -42,6 +42,27 @@ class FytGpsRecoveryPolicyTest {
         assertFalse(FytGpsRecoveryPolicy.routeMotionEnough(55.0,55.0,5000L))
     }
 
+    @Test fun externalReceiverCanRecoverOffRouteWithLocalMotion(){
+        assertTrue(FytGpsRecoveryPolicy.externalMotionEvidence(
+            620.0,90.0,null,700.0,true,46.0,45.0,12.0))
+        assertFalse(FytGpsRecoveryPolicy.externalMotionEvidence(
+            620.0,90.0,null,700.0,true,0.0,45.0,12.0))
+        assertFalse(FytGpsRecoveryPolicy.externalMotionEvidence(
+            620.0,90.0,null,700.0,true,181.0,45.0,12.0))
+        assertFalse(FytGpsRecoveryPolicy.externalMotionEvidence(
+            620.0,90.0,2000.0,700.0,true,46.0,45.0,12.0))
+        assertFalse(FytGpsRecoveryPolicy.externalMotionEvidence(
+            30000.0,90.0,null,700.0,true,46.0,45.0,12.0))
+    }
+
+    @Test fun routeDistanceUsesClosestSegmentNotFirstWithin500m(){
+        val points=listOf(RoutingEngine.Point(50.0,30.0),
+            RoutingEngine.Point(50.01,30.0),
+            RoutingEngine.Point(50.01,30.005),
+            RoutingEngine.Point(50.0,30.005))
+        assertTrue(GpsFixConsensus.routeDistanceMeters(50.005,30.005,points)<1.0)
+    }
+
     @Test fun successiveFixesMustNotJumpAcrossCity(){
         assertTrue(FytGpsRecoveryPolicy.consecutivePlausible(
             5.0,1.0,45.0,7.0))

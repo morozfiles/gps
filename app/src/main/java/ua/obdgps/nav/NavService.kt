@@ -1009,11 +1009,9 @@ class NavService: Service(), LocationListener {
         val freshObd=State.speed!=null && now-speedTime in 0L..3500L &&
             (correctedSpeed()?:0.0)>=3.0
         val externalMoving=BuildConfig.FYT7870_HEAD_UNIT && location.isMock &&
-            location.hasSpeed() && freshObd &&
-            abs(kmh-(correctedSpeed()?:0.0))<=max(8.0,(correctedSpeed()?:0.0)*0.25) &&
-            location.accuracy in 1f..50f &&
-            routeGap!=null && routeGap<=FytGpsRecoveryPolicy.ROUTE_MAX_DISTANCE_METERS &&
-            (netGap==null || netGap<=1000.0)
+            location.hasSpeed() && FytGpsRecoveryPolicy.externalMotionEvidence(
+                drGap,State.driftMeters,netGap,routeGap,freshObd,
+                kmh,correctedSpeed(),location.accuracy.toDouble())
         // Allow recovery despite moderate DR/network drift, but retain
         // a longer motion verification window and gross network veto.
         val evidence=if(externalMoving)
@@ -1552,13 +1550,14 @@ class NavService: Service(), LocationListener {
                 location.latitude in -85.0..85.0 &&
                 location.longitude in -180.0..180.0 &&
                 !GpsSpoofGuard.isLima(location.latitude,location.longitude)){
-                val road=State.gpsFilterRoutePoints.takeIf{
-                    State.activeRouting && it.size>=2
-                }
-                val gap=road?.let{GpsFixConsensus.routeDistanceMeters(
-                    location.latitude,location.longitude,it)}
-                if((gap==null || gap<=150.0) &&
-                    location.hasSpeed() && location.speed*3.6 in 0.0..180.0)
+                val candidateSpeed=location.speed.toDouble()*3.6
+                val obdNow=correctedSpeed()?.takeIf{now-speedTime in 0L..3500L}
+                // Route geometry must not allow internal spoofed packets to
+                // repeatedly reset a recovering external stream.
+                if(location.hasSpeed() && candidateSpeed in 0.0..180.0 &&
+                    (obdNow==null || obdNow<3.0 ||
+                        (candidateSpeed>0.0 &&
+                            abs(candidateSpeed-obdNow)<=max(8.0,obdNow*0.25))))
                     lastPlausibleExternalCandidateMs=now
             }
             val externalHold=max(lastExternalAcceptedMs,
@@ -1591,9 +1590,19 @@ class NavService: Service(), LocationListener {
                 location.latitude,location.longitude,road)
             if(deviation.isFinite() &&
                 deviation>GpsFixConsensus.MAX_ROUTE_DEVIATION_METERS){
-                quarantineGps(now,"GPS: отклонение от маршрута "+
-                    "${deviation.toInt()} м (>500 м) · точка отклонена")
-                return
+                // A planned route is not proof of the car's physical position.
+                // An external FYT stream can legitimately return off route.
+                if(!external){
+                    quarantineGps(now,"GPS: отклонение от маршрута "+
+                        "${deviation.toInt()} м (>500 м) · точка отклонена")
+                    return
+                }
+                val recentlyTrustedExternal=acceptedExternalReceiver &&
+                    gps!=null && now-gpsTime in 0L..2500L && !State.dr
+                if(!gpsQuarantined && !recentlyTrustedExternal)
+                    quarantineGps(now,"GM906BT вне маршрута · проверяю движение и OBD")
+                // Continue through accuracy, geography, speed, jump and
+                // multi-sample recovery checks below, do not accept blindly.
             }
         }
         // This gross geographic anomaly must be rejected even if GNSS

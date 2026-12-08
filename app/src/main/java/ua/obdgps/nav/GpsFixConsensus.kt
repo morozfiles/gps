@@ -43,7 +43,9 @@ class GpsFixConsensus {
                 else 0.0
                 val d=hypot(prevX+fraction*vx,prevY+fraction*vy)
                 if(d<closest)closest=d
-                if(closest<=MAX_ROUTE_DEVIATION_METERS)return closest
+                // Only an actual zero is a safe early exit; 500 m is a
+                // rejection threshold, not the minimum distance.
+                if(closest<=0.01)return closest
                 prevX=x;prevY=y
             }
             return closest

@@ -46,6 +46,28 @@ internal object FytGpsRecoveryPolicy {
         return Evidence.REJECTED
     }
 
+    /**
+     * A moving external stream may return on a different road after DR drift.
+     * Route proximity is supporting evidence, not a mandatory GPS constraint.
+     * Keep a geographic bound and require a sustained, speed-consistent series.
+     */
+    fun externalMotionEvidence(drGapMeters:Double?,driftMeters:Double,
+        networkGapMeters:Double?,routeGapMeters:Double?,freshObd:Boolean,
+        speedKmh:Double?,obdKmh:Double?,accuracyMeters:Double):Boolean {
+        if(!freshObd || speedKmh==null || obdKmh==null ||
+            !speedKmh.isFinite() || !obdKmh.isFinite() ||
+            speedKmh !in 3.0..180.0 || obdKmh !in 3.0..180.0 ||
+            accuracyMeters !in 1.0..50.0 ||
+            abs(speedKmh-obdKmh)>max(8.0,obdKmh*0.25))return false
+        if(networkGapMeters!=null &&
+            (!networkGapMeters.isFinite() || networkGapMeters>1000.0))return false
+        val routeNear=routeGapMeters!=null && routeGapMeters in 0.0..ROUTE_MAX_DISTANCE_METERS
+        val localDrLimit=(750.0+driftMeters.coerceAtLeast(0.0)*4.0).coerceIn(750.0,5000.0)
+        val localDr=drGapMeters!=null && drGapMeters in 0.0..localDrLimit
+        val localNetwork=networkGapMeters!=null && networkGapMeters in 0.0..250.0
+        return routeNear || localDr || localNetwork
+    }
+
     fun requiredWindowMs(evidence:Evidence):Long =
         if(evidence==Evidence.ROUTE_WITH_MOTION)ROUTE_REQUIRED_MS
         else INDEPENDENT_REQUIRED_MS
