@@ -31,6 +31,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import com.google.android.gms.maps.MapView
 import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.GoogleMapOptions
+import com.google.android.gms.maps.model.MapColorScheme
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.Circle
@@ -196,6 +198,8 @@ class GoogleDrMapActivity:Activity() {
     private val blue=Color.rgb(26,115,232)
     private val dark=Color.rgb(32,33,36)
     private val tint=Color.rgb(18,23,32)
+    // Match the local JSON base geometry color for missing/unloaded tiles.
+    private val mapTileBackground=Color.rgb(35,43,57)
     private val glass=Color.argb(211,23,30,42)
     private val glassButton=Color.argb(189,37,47,65)
     private val lightText=Color.rgb(239,244,252)
@@ -236,6 +240,7 @@ class GoogleDrMapActivity:Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(mapTileBackground))
         window.statusBarColor=tint
         window.navigationBarColor=Color.BLACK
         // White battery, clock and notification icons over dark status bar.
@@ -290,7 +295,15 @@ class GoogleDrMapActivity:Activity() {
             view.setPadding(bars.left,bars.top,bars.right,bars.bottom)
             insets
         }
-        mapView=MapView(this)
+        // Set the actual renderer's tile background BEFORE creating its
+        // surface. A View background alone does not affect GL tile gaps.
+        val mapOptions=GoogleMapOptions()
+            .mapType(GoogleMap.MAP_TYPE_NORMAL)
+            .backgroundColor(mapTileBackground)
+            .mapColorScheme(MapColorScheme.DARK)
+        mapView=MapView(this,mapOptions).apply {
+            setBackgroundColor(mapTileBackground)
+        }
         mapView.onCreate(savedInstanceState)
         root.addView(mapView,FrameLayout.LayoutParams(-1,-1))
 
@@ -614,7 +627,9 @@ class GoogleDrMapActivity:Activity() {
 
         mapView.getMapAsync { google ->
             map=google
-            google.mapType=GoogleMap.MAP_TYPE_NORMAL
+            // Map type was configured before creation. Do not reset tiles
+            // by switching the base map type again on readiness.
+            // Keep the original local JSON palette; native dark is a fallback.
             google.isTrafficEnabled=BuildConfig.FYT7870_HEAD_UNIT && trafficPrefs.trafficEnabled
             // This is an actual geometry layer toggle, not merely a tilt setting.
             google.isBuildingsEnabled=buildings3dEnabled
@@ -624,7 +639,10 @@ class GoogleDrMapActivity:Activity() {
                 google.setMapStyle(MapStyleOptions.loadRawResourceStyle(
                     this,R.raw.google_night_map))
             }.getOrDefault(false)
-            if(!styled)State.message="Тёмная карта: не удалось применить стиль"
+            if(!styled) {
+                google.setMapColorScheme(MapColorScheme.DARK)
+                State.message="Тёмная карта: используется встроенный тёмный стиль"
+            }
             google.uiSettings.isMyLocationButtonEnabled=false
             google.uiSettings.isMapToolbarEnabled=false
             google.uiSettings.isCompassEnabled=true
