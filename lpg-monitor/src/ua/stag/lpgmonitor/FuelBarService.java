@@ -50,7 +50,7 @@ public final class FuelBarService extends AccessibilityService {
   KeyguardManager key=getSystemService(KeyguardManager.class);
   boolean preview=now<prefs.getLong("bar_preview_until",0);
   if(wm==null||!prefs.getBoolean("bar_enabled",false)||power==null||!power.isInteractive()||key==null||key.isKeyguardLocked()){remove();return;}
-  boolean fresh=StagMonitorService.active&&OverlayText.fresh(now,prefs.getLong("stag_at",0),3000);
+  boolean fresh=prefs.getBoolean("resume_requested",false)&&StagMonitorService.active&&OverlayText.fresh(now,prefs.getLong("stag_at",0),3000);
   String text="";
   if(fresh){
    double saved=number("gc_coef",0),c=FuelModel.effectiveCoefficient(saved);

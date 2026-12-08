@@ -8,16 +8,42 @@ boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ] || exit 1
 lock=/data/local/tmp/fyt-remote-$boot
 (umask 077; mkdir "$lock") || { echo SESSION_LOCKED >&2; exit 1; }
-job=; capture=; clean=0; opened=0; confirmed=0
+job=; capture=; clean=0; opened=0; confirmed=0; closing=0
 cleanup(){
+ [ "$closing" = 0 ] || return
+ closing=1
+ # Observe the target only. Closing the transport is not proof of remote SPP release.
+ if [ -n "$capture" ]; then kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; capture=; fi
+ : > "$lock/log"
+ timeout 9 logcat -v threadtime -T 1 -s blink </dev/null > "$lock/log" 2>/dev/null & capture=$!
+ sleep 0.2
+ baseline=$(wc -l < "$lock/log")
  if [ "$opened" = 1 ]; then exec 4>&-; fi
- [ -z "$job" ] || { kill "$job" 2>/dev/null; wait "$job" 2>/dev/null; }
+ # Give netcat a chance to finish on EOF, then terminate only our owned process.
+ if [ -n "$job" ]; then
+  for t in $(seq 1 5); do kill -0 "$job" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$job" 2>/dev/null; then kill "$job" 2>/dev/null; fi
+  for t in $(seq 1 5); do kill -0 "$job" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$job" 2>/dev/null; then kill -KILL "$job" 2>/dev/null; fi
+  wait "$job" 2>/dev/null
+ fi
+ echo LOCAL_CLOSE_DONE >&2
+ released=0
+ if [ "$confirmed" = 1 ]; then
+  for t in $(seq 1 10); do
+   if tail -n +$((baseline+1)) "$lock/log" | grep -i "$mac" | grep -Ei 'on_spp_disconnected|spp.*disconnected|acl.*disconnect.*(complete|success)' >/dev/null; then released=1; break; fi
+   sleep 0.4
+  done
+ fi
+ tail -n +$((baseline+1)) "$lock/log" | grep -i "$mac" | grep -Ei 'spp|acl|disconnect' | tail -n 12 | while IFS= read -r line; do printf 'RELEASE_EVENT %s\n' "$line" >&2; done
  [ -z "$capture" ] || { kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; }
  rm -f "$lock/input" "$lock/log"
  if [ "$clean" = 1 ] || [ "$confirmed" = 1 ]; then
   if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then rmdir "$lock"; fi
  fi
- echo LOCAL_BRIDGE_CLOSED_REMOTE_RELEASE_UNVERIFIED >&2
+ if [ "$released" = 1 ]; then echo TARGET_DISCONNECT_OBSERVED >&2
+ elif [ "$confirmed" = 1 ]; then echo TARGET_RELEASE_UNVERIFIED >&2
+ else echo TARGET_CONNECTION_NOT_CONFIRMED >&2; fi
 }
 trap cleanup EXIT
 trap 'exit 2' HUP INT TERM

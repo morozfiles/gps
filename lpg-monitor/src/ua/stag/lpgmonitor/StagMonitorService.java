@@ -15,6 +15,8 @@ public final class StagMonitorService extends Service {
  private volatile long wakeGeneration;
  private boolean receiverRegistered;
  private boolean localExitVerified;
+ private volatile String releaseState="";
+ private final StringBuilder releaseLog=new StringBuilder();
  private final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){paused=true;}else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())){paused=false;wakeGeneration++;}}};
  private boolean interactive(){PowerManager pm=getSystemService(PowerManager.class);return pm!=null&&pm.isInteractive();}
  private static long sleepClock(){return SystemClock.elapsedRealtime()-SystemClock.uptimeMillis();}
@@ -43,7 +45,7 @@ public final class StagMonitorService extends Service {
  @Override public void onCreate(){super.onCreate();prefs=getSharedPreferences("lpg",0);getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Фоновое чтение STAG",NotificationManager.IMPORTANCE_LOW));}
  @Override public int onStartCommand(Intent intent,int flags,int id){
   if(intent!=null&&STOP.equals(intent.getAction())){
-   prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).commit();stop=true;
+   prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).putLong("stag_at",0).putString("stag_state","Отключение STAG • проверка Bluetooth").commit();stop=true;
    stopService(new Intent(this,ObdMonitorService.class));if(!active)stopSelf();return START_NOT_STICKY;
   }
   if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
@@ -104,19 +106,22 @@ public final class StagMonitorService extends Service {
    }
   }catch(InterruptedException ignored){Thread.currentThread().interrupt();}
   finally{
-   publish("STAG остановлен",false);active=false;
+   publish(releaseState.equals("TARGET_DISCONNECT_OBSERVED")?"STAG остановлен • отключение Novacar отмечено в журнале":releaseState.equals("TARGET_RELEASE_UNVERIFIED")?"STAG остановлен • отключение Novacar не подтверждено":"STAG остановлен • "+(releaseState.isEmpty()?"состояние Bluetooth неизвестно":releaseState),false);active=false;
    new Handler(Looper.getMainLooper()).post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});
   }
  }
  private void runReader(){
-  OutputStream control=null;Thread data=null,err=null;boolean normal=false;FileOutputStream journal=null;localExitVerified=false;
+  OutputStream control=null;Thread data=null,err=null;boolean normal=false;FileOutputStream journal=null;localExitVerified=false;releaseState="";synchronized(releaseLog){releaseLog.setLength(0);}
   try{
    initialUsb=usb();if(initialUsb==null)throw new IOException("Нет контроля USB");
    String script=load(getAssets().open("stag-stream.sh"));
    if(stop)throw new InterruptedIOException("STOP");
    bridge=new ProcessBuilder("su","-c",script).start();final java.lang.Process proc=bridge;
    control=proc.getOutputStream();
-   err=new Thread(()->{try(BufferedReader r=new BufferedReader(new InputStreamReader(proc.getErrorStream(),StandardCharsets.UTF_8))){String line;while((line=r.readLine())!=null){if("TARGET_READY".equals(line))ready=true;else bridgeStatus=line;}}catch(IOException ignored){}},"STAG-status");err.start();
+   err=new Thread(()->{try(BufferedReader r=new BufferedReader(new InputStreamReader(proc.getErrorStream(),StandardCharsets.UTF_8))){String line;while((line=r.readLine())!=null){if("TARGET_READY".equals(line))ready=true;
+    else if(line.startsWith("TARGET_DISCONNECT_OBSERVED")||line.startsWith("TARGET_RELEASE_UNVERIFIED")||line.startsWith("TARGET_CONNECTION_NOT_CONFIRMED")){releaseState=line;}
+    else if(line.startsWith("RELEASE_EVENT")||line.startsWith("LOCAL_CLOSE_DONE")){synchronized(releaseLog){if(releaseLog.length()<12000)releaseLog.append(line).append('\n');}}
+    else bridgeStatus=line;}}catch(IOException ignored){}},"STAG-status");err.start();
    data=new Thread(()->{try(InputStream in=new BufferedInputStream(proc.getInputStream())){StagFrames decoder=new StagFrames();int b;while((b=in.read())!=-1)decoder.feed(b,f->{if(!queue.offer(f))throw new IOException("Frame queue overflow");});}catch(IOException ignored){}finally{broken=true;}},"STAG-frames");data.start();
    long deadline=SystemClock.elapsedRealtime()+20000;
    while(!ready&&SystemClock.elapsedRealtime()<deadline){guard();Thread.sleep(100);}
@@ -147,13 +152,16 @@ public final class StagMonitorService extends Service {
    if(control!=null){if(ready)try{send(control,"STOP");}catch(IOException ignored){}try{control.close();}catch(IOException ignored){}}
    java.lang.Process p=bridge;
    boolean exited=p==null;
-   if(p!=null){try{exited=p.waitFor(4000,TimeUnit.MILLISECONDS);if(!exited){p.destroy();exited=p.waitFor(2000,TimeUnit.MILLISECONDS);}}catch(Exception ignored){}}
+   if(p!=null){try{exited=p.waitFor(11000,TimeUnit.MILLISECONDS);if(!exited){p.destroy();exited=p.waitFor(2000,TimeUnit.MILLISECONDS);}}catch(Exception ignored){}}
    bridge=null;
    try{if(data!=null)data.join(1000);if(err!=null)err.join(1000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
    localExitVerified=exited&&(data==null||!data.isAlive())&&(err==null||!err.isAlive());
    if(!localExitVerified)stopReason+=" • завершение процесса не подтверждено";
    else if(!bridgeStatus.isEmpty()&&model.total.frames==0)stopReason+=" • "+bridgeStatus;
-   publish(stopReason+" • освобождение BT не подтверждено",false);
+   String releaseInfo=releaseState.isEmpty()?"TARGET_RELEASE_UNKNOWN":releaseState;
+   try(FileOutputStream log=openFileOutput(JOURNAL,MODE_APPEND)){String events;synchronized(releaseLog){events=releaseLog.toString();}log.write(("\n=== STAG RELEASE ===\n"+events+releaseInfo+"\nLOCAL_EXIT_VERIFIED="+localExitVerified+"\n").getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}
+   prefs.edit().putString("release_state",releaseInfo).apply();
+   publish(stopReason+" • "+releaseInfo,false);
    if(!localExitVerified)stopReason+=" • повтор заблокирован до проверки соединения";
   }
  }
