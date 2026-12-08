@@ -10,10 +10,10 @@ import java.nio.charset.StandardCharsets;
 @SuppressWarnings("MissingPermission")
 final class DirectObd {
  private static final UUID SERVICE=UUID.fromString("000018f0-0000-1000-8000-00805f9b34fb"), TX=UUID.fromString("00002af1-0000-1000-8000-00805f9b34fb"), RX=UUID.fromString("00002af0-0000-1000-8000-00805f9b34fb"), CCC=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
- private static final String[] INIT={"ATZ","ATE0","ATL0","ATS0","ATH0","ATAT1","ATST96","ATSP3","ATAL","ATKW0","ATIIA01","ATIB15","ATSI"};
+ private ElmSpeedProtocol protocol;private String protocolKey;private long lastSent;
  private final Context ctx;private final Handler h;private BluetoothGatt gatt;private BluetoothGattCharacteristic tx,rx;
  private BluetoothSocket spp;private OutputStream sppOut;private ExecutorService sppWriter;private Thread sppReader;private String transport=ObdTransport.BLE;
- private boolean closed=true;private int step,miss;private String pending;private long requestId;private final StringBuilder buffer=new StringBuilder();
+ private boolean closed=true;private boolean receivedSpeed;private String pending;private long requestId;private final StringBuilder buffer=new StringBuilder();
  private double speed=Double.NaN,metres;private long stamp,gaps;private String state="OBD не подключён";private final String epoch=UUID.randomUUID().toString();
  DirectObd(Context c,Handler handler){ctx=c;h=handler;}
  boolean isClosed(){return closed;} long sampleTime(){return stamp;}
@@ -22,6 +22,8 @@ final class DirectObd {
  String state(){return state;}
  boolean start(String mac,String selectedTransport){
   try{
+   protocolKey="elm_working_"+ObdTransport.key(mac,selectedTransport);
+   protocol=new ElmSpeedProtocol(ctx.getSharedPreferences("lpg",0).getString(protocolKey,""));
    BluetoothManager m=ctx.getSystemService(BluetoothManager.class);
    if(m==null||m.getAdapter()==null||!m.getAdapter().isEnabled()||!BluetoothAdapter.checkBluetoothAddress(mac))return fail("Проверьте адрес OBD и Bluetooth");
    BluetoothDevice d=m.getAdapter().getRemoteDevice(mac);
@@ -30,7 +32,7 @@ final class DirectObd {
    if(ObdTransport.SPP.equals(transport))return startClassic(d);
    closed=false;state="Подключение Vgate BLE";gatt=d.connectGatt(ctx,false,callback,BluetoothDevice.TRANSPORT_LE);
    if(gatt==null)return fail("Не удалось открыть GATT");
-   h.postDelayed(()->{if(!closed&&step<INIT.length)fail("Тайм-аут инициализации OBD");},45000);
+   h.postDelayed(()->{if(!closed&&!receivedSpeed)fail("Тайм-аут поиска скорости: "+protocol.detail);},180000);
    return true;
   }catch(Exception e){return fail("OBD: "+e.getClass().getSimpleName());}
  }
@@ -49,7 +51,8 @@ final class DirectObd {
    }catch(IOException|RuntimeException ignored){}
    finally{try{socket.close();}catch(IOException ignored){}h.post(()->{if(!closed&&spp==socket)fail("Vgate Classic отключён");});}
   },"LPG-SPP-read");sppReader.start();
-  h.postDelayed(()->{if(!closed&&spp==socket&&step<INIT.length)fail("Тайм-аут инициализации SPP");},45000);
+  h.postDelayed(()->{if(!closed&&spp==socket&&sppOut==null)fail("Тайм-аут подключения SPP");},18000);
+  h.postDelayed(()->{if(!closed&&spp==socket&&!receivedSpeed)fail("Тайм-аут поиска скорости: "+protocol.detail);},180000);
   return true;
  }
  private boolean fail(String reason){close();state=reason;return false;}
@@ -57,14 +60,16 @@ final class DirectObd {
  private boolean current(BluetoothGatt g){return !closed&&gatt==g;}
  private final BluetoothGattCallback callback=new BluetoothGattCallback(){
   @Override public void onConnectionStateChange(BluetoothGatt g,int status,int newState){h.post(()->{if(!current(g))return;if(status!=0||newState==BluetoothProfile.STATE_DISCONNECTED){fail("OBD отключён");return;}if(newState==BluetoothProfile.STATE_CONNECTED&&!g.discoverServices())fail("Не удалось прочитать службы BLE");});}
-  @Override public void onServicesDiscovered(BluetoothGatt g,int status){h.post(()->{if(!current(g))return;try{BluetoothGattService s=g.getService(SERVICE);if(status!=0||s==null){fail("Не найден Vgate 18F0");return;}tx=s.getCharacteristic(TX);rx=s.getCharacteristic(RX);if(tx==null||rx==null||!g.setCharacteristicNotification(rx,true)){fail("Нет Vgate UART");return;}BluetoothGattDescriptor d=rx.getDescriptor(CCC);byte[] value=(rx.getProperties()&BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0?BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE:BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;if(d==null||g.writeDescriptor(d,value)!=BluetoothStatusCodes.SUCCESS)fail("Не удалось включить уведомления");}catch(Exception e){fail("Ошибка BLE");}});}
+  @Override public void onServicesDiscovered(BluetoothGatt g,int status){h.post(()->{if(!current(g))return;try{if(status!=0){fail("Не удалось прочитать службы BLE");return;}BluetoothGattService s=g.getService(SERVICE);tx=s==null?null:s.getCharacteristic(TX);rx=s==null?null:s.getCharacteristic(RX);if(!canWrite(tx)||!canNotify(rx)){tx=null;rx=null;for(BluetoothGattService service:g.getServices()){BluetoothGattCharacteristic w=null,r=null;for(BluetoothGattCharacteristic c:service.getCharacteristics()){if(w==null&&canWrite(c))w=c;if(r==null&&canNotify(c))r=c;}if(w!=null&&r!=null){tx=w;rx=r;break;}}}if(tx==null||rx==null||!g.setCharacteristicNotification(rx,true)){fail("Нет Vgate UART");return;}BluetoothGattDescriptor d=rx.getDescriptor(CCC);byte[] value=(rx.getProperties()&BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0?BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE:BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;if(d==null)sendNext();else if(g.writeDescriptor(d,value)!=BluetoothStatusCodes.SUCCESS)fail("Не удалось включить уведомления");}catch(Exception e){fail("Ошибка BLE");}});}
   @Override public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status){h.post(()->{if(current(g)){if(status==0)sendNext();else fail("Ошибка подписки BLE");}});}
-  @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] b){byte[] data=b.clone();h.post(()->{if(current(g)&&RX.equals(c.getUuid()))feed(data);});}
+  @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] b){byte[] data=b.clone();h.post(()->{if(current(g)&&rx!=null&&rx.getUuid().equals(c.getUuid()))feed(data);});}
   @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){h.post(()->{if(current(g)&&status!=0)fail("Ошибка передачи OBD");});}
  };
+ private static boolean canWrite(BluetoothGattCharacteristic c){return c!=null&&(c.getProperties()&(BluetoothGattCharacteristic.PROPERTY_WRITE|BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE))!=0;}
+ private static boolean canNotify(BluetoothGattCharacteristic c){return c!=null&&(c.getProperties()&(BluetoothGattCharacteristic.PROPERTY_NOTIFY|BluetoothGattCharacteristic.PROPERTY_INDICATE))!=0;}
  private void sendNext(){
   if(closed||pending!=null)return;
-  try{String cmd=step<INIT.length?INIT[step]:"2F";pending=cmd;final long id=++requestId;buffer.setLength(0);byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
+  try{String cmd=protocol.command();if(cmd==null){fail(protocol.detail);return;}pending=cmd;lastSent=SystemClock.elapsedRealtime();state="Vgate "+transport+" • "+protocol.label()+" • "+cmd;final long id=++requestId;buffer.setLength(0);byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
    if(ObdTransport.SPP.equals(transport)){
     final OutputStream out=sppOut;final BluetoothSocket socket=spp;
     if(out==null||socket==null||sppWriter==null){fail("SPP не готов");return;}
@@ -73,22 +78,30 @@ final class DirectObd {
     int kind=(tx.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT:BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
     if(gatt.writeCharacteristic(tx,bytes,kind)!=BluetoothStatusCodes.SUCCESS){fail("OBD не принял запрос");return;}
    }
-   h.postDelayed(()->{if(!closed&&pending!=null&&requestId==id)fail("Тайм-аут OBD");},4000);
+   h.postDelayed(()->{if(!closed&&pending!=null&&requestId==id)processReply("TIMEOUT");},ElmSpeedProtocol.COMMAND_TIMEOUT);
   }catch(Exception e){fail("Ошибка запроса OBD");}
  }
  private void feed(byte[] data){
-  if(pending==null)return;buffer.append(new String(data,StandardCharsets.US_ASCII));
+  if(closed||pending==null)return;buffer.append(new String(data,StandardCharsets.US_ASCII).replace("\u0000",""));
   if(buffer.length()>4096){fail("Переполнение ответа OBD");return;}
   int end=buffer.indexOf(">");if(end<0)return;
-  String cmd=pending,reply=buffer.substring(0,end).toUpperCase(Locale.ROOT);pending=null;buffer.setLength(0);
-  boolean error=reply.contains("ERROR")||reply.contains("NO DATA")||reply.contains("TIMEOUT")||reply.contains("UNABLE")||reply.contains("BUS INIT: ERROR")||reply.contains("STOPPED")||reply.trim().equals("?");
-  if(step<INIT.length){if(error){fail("Не принят "+cmd);return;}step++;h.postDelayed(this::sendNext,200);return;}
-  Matcher m=Pattern.compile("(?<![0-9A-F])2F[ :]*([0-9A-F]{2})(?![0-9A-F])").matcher(reply);
-  if(!error&&m.find()){
-   double v=Integer.parseInt(m.group(1),16)*2.0;long now=SystemClock.elapsedRealtime();
-   if(v<=180){if(stamp>0&&now-stamp>0&&now-stamp<=3500)metres+=(speed+v)*0.5*(now-stamp)/3600.0;else if(stamp>0)gaps++;speed=v;stamp=now;miss=0;state="Vgate "+(ObdTransport.SPP.equals(transport)?"Classic / SPP":"BLE")+" • MUT 2F";}else error=true;
-  }else error=true;
-  if(error){if(stamp>0)gaps++;stamp=0;speed=Double.NaN;if(++miss>=3){fail("Нет валидной скорости MUT");return;}}
-  h.postDelayed(this::sendNext,600);
+  processReply(buffer.substring(0,end));
+ }
+ private void processReply(String reply){
+  if(closed||pending==null)return;
+  String cmd=pending;pending=null;buffer.setLength(0);
+  double v=protocol.accept(cmd,reply);
+  state="Vgate "+transport+" • "+protocol.detail;
+  ctx.getSharedPreferences("lpg",0).edit().putString("elm_detail",state).apply();
+  if(Double.isFinite(v)){
+   long now=SystemClock.elapsedRealtime();
+   if(stamp>0&&now-stamp>0&&now-stamp<=3500)metres+=(speed+v)*0.5*(now-stamp)/3600.0;else if(stamp>0)gaps++;
+   speed=v;stamp=now;receivedSpeed=true;
+   ctx.getSharedPreferences("lpg",0).edit().putString(protocolKey,protocol.working).apply();
+  }else if("010D".equals(cmd)||"2F".equals(cmd)){
+   if(stamp>0)gaps++;stamp=0;speed=Double.NaN;
+  }
+  if(protocol.exhausted()){fail(state);return;}
+  h.postDelayed(this::sendNext,Math.max(100,ElmSpeedProtocol.POLL_INTERVAL-(SystemClock.elapsedRealtime()-lastSent)));
  }
 }
