@@ -5,12 +5,21 @@ mac=142B2FD95496; sock=/dev/socket/goc_spp
 [ "$(getprop init.svc.blink)" = running ] && [ -S "$sock" ] || { echo NO_GOC_SOCKET >&2; exit 1; }
 [ "$(sha256sum /system/bin/blink | cut -d ' ' -f 1)" = 3c5d996500a560fd3301f62728b8d0b2ea87e2ba3852bd285f495607575c8d7a ] || { echo DIFFERENT_BLINK >&2; exit 1; }
 blink_identity(){
- pid=$(pidof blink 2>/dev/null)
- case "$pid" in ""|*[!0-9]*) return 1;; esac
- [ "$(readlink /proc/"$pid"/exe 2>/dev/null)" = /system/bin/blink ] || return 1
- tick=$(awk '{print $22}' /proc/"$pid"/stat 2>/dev/null)
- [ -n "$tick" ] || return 1
- printf "%s:%s" "$pid" "$tick"
+ # Prefer Android init's service PID when present. Otherwise validate
+ # each candidate; never accept a process solely because of its name.
+ candidates="$(getprop init.svc_debug_pid.blink) $(pidof blink 2>/dev/null)"
+ found=
+ for pid in $candidates; do
+  case "$pid" in ""|*[!0-9]*) continue;; esac
+  [ "$(readlink /proc/"$pid"/exe 2>/dev/null)" = /system/bin/blink ] || continue
+  tick=$(awk '{print $22}' /proc/"$pid"/stat 2>/dev/null)
+  case "$tick" in ""|*[!0-9]*) continue;; esac
+  identity="$pid:$tick"
+  if [ -n "$found" ] && [ "$found" != "$identity" ]; then return 1; fi
+  found="$identity"
+ done
+ [ -n "$found" ] || return 1
+ printf "%s" "$found"
 }
 initial_blink=$(blink_identity) || { echo BLINK_NOT_READY >&2; exit 1; }
 boot=$(cat /proc/sys/kernel/random/boot_id)
