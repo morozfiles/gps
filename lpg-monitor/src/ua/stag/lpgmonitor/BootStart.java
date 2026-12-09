@@ -18,7 +18,9 @@ public final class BootStart extends BroadcastReceiver {
   }
  }
  @Override public void onReceive(Context c,Intent i){
+  if(Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())){ClockGuardService.ensure(c);return;}
   if(!Intent.ACTION_BOOT_COMPLETED.equals(i.getAction()))return;
+  ClockGuardService.ensure(c);
   SharedPreferences p=c.getSharedPreferences("lpg",0);
   boolean enabled=p.getBoolean(KEY,false);
   SharedPreferences.Editor e=p.edit().putInt("last_boot_count",boot(c)).putBoolean("resume_requested",enabled).putBoolean("resume_speed",enabled).putString("stag_state",enabled?"Автозапуск STAG • ожидание магнитолы":"STAG выключен").putString("obd_state",enabled?"Автозапуск источников скорости":"OBD выключен");

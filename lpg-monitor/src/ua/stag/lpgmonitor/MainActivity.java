@@ -19,7 +19,8 @@ public final class MainActivity extends Activity {
  private boolean visible;
  private ObdPicker obdPicker;
  private boolean pickerForStart;
- private TextView gatewayLabel;
+ private TextView gatewayLabel,clockStatus;
+ private Switch clockSwitch;
  private int pendingMode=-1;
  private String pendingMac;
  private final Handler ui=new Handler(Looper.getMainLooper());
@@ -31,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.27",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.28",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -39,6 +40,15 @@ public final class MainActivity extends Activity {
   connect=new Button(this);connect.setText("Подключить");buttons.addView(connect,new LinearLayout.LayoutParams(0,-2,1));connect.setOnClickListener(v->choose());
   stop=new Button(this);stop.setText("Отключить всё");buttons.addView(stop,new LinearLayout.LayoutParams(0,-2,1));stop.setOnClickListener(v->stopAll());
   button(root,"Калибровка и настройки").setOnClickListener(v->details.setVisibility(details.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+  clockSwitch=new Switch(this);clockSwitch.setText("Защита времени Украины");clockSwitch.setTextSize(19);clockSwitch.setPadding(8,14,8,10);clockSwitch.setChecked(ClockGuardService.enabled(prefs));root.addView(clockSwitch,new LinearLayout.LayoutParams(-1,-2));
+  clockStatus=label(root,"",14);
+  clockSwitch.setOnCheckedChangeListener((v,checked)->{
+   if(checked==ClockGuardService.enabled(prefs))return;
+   prefs.edit().putBoolean(ClockGuardService.KEY,checked).commit();
+   ClockGuardService.ensure(this);
+   if(checked)toast("Системное время по сети, часовой пояс Украина. Разрешите root при запросе.");
+   refresh();
+  });
   details=new LinearLayout(this);details.setOrientation(1);details.setVisibility(View.GONE);root.addView(details);
   gatewayLabel=label(details,"",16);
   button(details,"Выбрать OBD-адаптер Vgate").setOnClickListener(v->openGateway(false));
@@ -80,7 +90,7 @@ public final class MainActivity extends Activity {
   label(details,"До калибровки слева мгновенные л/100 км при свежей скорости, справа всегда л/ч по STAG. Используется сохранённая конфигурация расхода STAG. После калибровки слева средний за совпадающие интервалы STAG и выбранной скорости. При отсутствии скорости — л/ч либо последний средний. Скорости выше 180 км/ч не учитываются. При остановке текущие показания скрываются.",14);
   refresh();
  }
- @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);restoreRequested();}
+ @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);restoreRequested();}
  @Override protected void onStop(){visible=false;ui.removeCallbacks(refreshTask);if(obdPicker!=null){obdPicker.close();obdPicker=null;}super.onStop();}
  private void openGateway(boolean start){
   if(ObdMonitorService.active||StagMonitorService.active){toast("Сначала отключите всё");return;}
@@ -163,6 +173,7 @@ public final class MainActivity extends Activity {
  private JSONArray fills(){try{return new JSONArray(prefs.getString("fills","[]"));}catch(Exception e){return new JSONArray();}}
  private void saveFill(){try{double k=value(km),l=value(litres);Decoder.average(l,k);if(k>100000||l>10000)throw new IllegalArgumentException();JSONArray a=fills();a.put(new JSONObject().put("km",k).put("l",l));prefs.edit().putString("fills",a.toString()).apply();km.setText("");litres.setText("");refresh();}catch(Exception e){toast("Проверьте пробег и литры");}}
  private void refresh(){
+  if(clockSwitch!=null){boolean checked=ClockGuardService.enabled(prefs);if(clockSwitch.isChecked()!=checked)clockSwitch.setChecked(checked);clockStatus.setText(prefs.getString(ClockGuardService.STATUS,checked?"Ожидание проверки времени • требуется root":"Выключено"));}
   double saved=num("gc_coef",0);boolean calibrated=FuelModel.calibrated(saved);double c=FuelModel.effectiveCoefficient(saved);
   long now=SystemClock.elapsedRealtime(),age=now-prefs.getLong("stag_at",0),obdAge=now-prefs.getLong("obd_at",0);
   boolean stag=StagMonitorService.active,obd=ObdMonitorService.active;
