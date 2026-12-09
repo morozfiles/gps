@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);if(heading.equals("СРЕДНИЙ РАСХОД"))meanTitle=h;h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.23",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.24",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   mean=tile(dash,"СРЕДНИЙ РАСХОД");instant=tile(dash,"МГНОВЕННЫЙ РАСХОД");
   status=label(root,"Соединения выключены",17);
@@ -104,12 +104,12 @@ public final class MainActivity extends Activity {
  private void configureBar(){
   LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(22,8,22,8);
   CheckBox enabled=new CheckBox(this);enabled.setText("Показывать расход в верхней панели");enabled.setChecked(prefs.getBoolean("bar_enabled",false));panel.addView(enabled);
-  Spinner mode=new Spinner(this);ArrayAdapter<String> choices=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Авто: л/100 км или л/ч","Только л/ч","Оба показания"});mode.setAdapter(choices);mode.setSelection(Math.max(0,Math.min(2,prefs.getInt("bar_mode",0))));panel.addView(mode);
+  label(panel,"Средний расход: новый блок каждые 30 секунд достоверного движения. Сброс через 48 часов от начала учёта. На л/ч переключается после 3 минут подтверждённой стоянки, при движении сразу обратно. До первого блока или без свежих данных — прочерки.",15);
   SeekBar x=barSlider(panel,"Положение по горизонтали",850,prefs.getInt("bar_x",185),0);
   SeekBar y=barSlider(panel,"Высота (центр текста)",140,prefs.getInt("bar_y",38),10);
   SeekBar font=barSlider(panel,"Размер шрифта",53,prefs.getInt("bar_font",28),12);
   label(panel,"Надпись без фона и без перехвата касаний. Для отображения над системной строкой включите службу STAG — верхняя панель в специальных возможностях Android. Служба не читает экран. Без свежих данных отображаются прочерки.",14);
-  Runnable save=()->prefs.edit().putBoolean("bar_enabled",enabled.isChecked()).putInt("bar_mode",mode.getSelectedItemPosition()).putInt("bar_x",x.getProgress()).putInt("bar_y",y.getProgress()+10).putInt("bar_font",font.getProgress()+12).apply();
+  Runnable save=()->prefs.edit().putBoolean("bar_enabled",enabled.isChecked()).putInt("bar_mode",0).putInt("bar_x",x.getProgress()).putInt("bar_y",y.getProgress()+10).putInt("bar_font",font.getProgress()+12).apply();
   ScrollView scroll=new ScrollView(this);scroll.addView(panel);
   new AlertDialog.Builder(this).setTitle("Верхняя панель").setView(scroll).setNegativeButton("Отмена",null)
    .setNeutralButton("Разрешение",(d,w)->{save.run();try{startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));}catch(Exception e){toast("Откройте специальные возможности в настройках Android");}})

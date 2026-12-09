@@ -1,5 +1,5 @@
 name: Build LPG Monitor standalone
-run-name: LPG Monitor 0.23 (${{ github.ref_name }})
+run-name: LPG Monitor 0.24 (${{ github.ref_name }})
 on:
   push:
     branches: [fyt-obd-share]
@@ -58,12 +58,13 @@ jobs:
           mkdir -p lpg-out/unit lpg-out/classes lpg-out/dex
           bash -n lpg-monitor/assets/stag-read.sh
           bash -n lpg-monitor/assets/stag-stream.sh
-          javac -encoding UTF-8 -d lpg-out/unit lpg-monitor/src/ua/stag/lpgmonitor/{Decoder,FuelModel,ObdDistance,StagFrames,TripFuel,SpeedMux,OverlayText,ResumePolicy,ObdTransport,ElmSpeedProtocol}.java lpg-monitor/test/*.java
+          javac -encoding UTF-8 -d lpg-out/unit lpg-monitor/src/ua/stag/lpgmonitor/{Decoder,FuelModel,ObdDistance,StagFrames,TripFuel,SpeedMux,OverlayText,ResumePolicy,ObdTransport,ElmSpeedProtocol,BarAverage}.java lpg-monitor/test/*.java
           java -cp lpg-out/unit ua.stag.lpgmonitor.DecoderTest lpg-monitor/assets/sample.txt
           java -cp lpg-out/unit ua.stag.lpgmonitor.FuelModelTest lpg-monitor/assets/sample.txt
           java -cp lpg-out/unit ua.stag.lpgmonitor.ObdDistanceTest
           java -cp lpg-out/unit ua.stag.lpgmonitor.SpeedMuxTest
           java -cp lpg-out/unit ua.stag.lpgmonitor.OverlayTextTest
+          java -cp lpg-out/unit ua.stag.lpgmonitor.BarAverageTest
           java -cp lpg-out/unit ua.stag.lpgmonitor.ResumePolicyTest
           java -cp lpg-out/unit ua.stag.lpgmonitor.ObdTransportTest
           java -cp lpg-out/unit ua.stag.lpgmonitor.ElmSpeedProtocolTest
@@ -75,11 +76,11 @@ jobs:
           "$tools/aapt2" link -I "$android" --manifest lpg-monitor/AndroidManifest.xml -A lpg-monitor/assets -o lpg-out/unsigned.apk lpg-out/resources.zip
           (cd lpg-out/dex && zip -q ../unsigned.apk classes.dex)
           "$tools/zipalign" -f 4 lpg-out/unsigned.apk lpg-out/aligned.apk
-          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.23.apk lpg-out/aligned.apk
-          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.23.apk)
+          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.24.apk lpg-out/aligned.apk
+          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.24.apk)
           printf '%s\n' "$signed_info" | grep -Fi "Signer #1 certificate SHA-256 digest: 0f97878527a8c268705c3bebbf4570d78034dc26159edb56d78743cfd202784e"
       - uses: actions/upload-artifact@v4
         with:
-          name: STAG-LPG-Monitor-0.23
-          path: lpg-out/STAG-LPG-Monitor-0.23.apk
+          name: STAG-LPG-Monitor-0.24
+          path: lpg-out/STAG-LPG-Monitor-0.24.apk
           if-no-files-found: error

@@ -50,15 +50,14 @@ public final class FuelBarService extends AccessibilityService {
   KeyguardManager key=getSystemService(KeyguardManager.class);
   if(wm==null||!prefs.getBoolean("bar_enabled",false)||power==null||!power.isInteractive()||key==null||key.isKeyguardLocked()){remove();return;}
   boolean fresh=prefs.getBoolean("resume_requested",false)&&StagMonitorService.active&&OverlayText.fresh(now,prefs.getLong("stag_at",0),3000);
-  int mode=prefs.getInt("bar_mode",0);
-  String text=OverlayText.unavailable(mode);
+  String text=OverlayText.unavailable(0);
   if(fresh){
-   double saved=number("gc_coef",0),c=FuelModel.effectiveCoefficient(saved);
+   double c=FuelModel.effectiveCoefficient(number("gc_coef",0));
    double lph=FuelModel.lph(c,number("stag_rate",Double.NaN));
    double speed=ObdMonitorService.active&&OverlayText.fresh(now,prefs.getLong("obd_at",0),3500)?number("obd_speed",Double.NaN):Double.NaN;
-   double distance=number("trip_metres",0),exp=number("trip_exposure",0);
-   double mean=distance>=100?100000*exp*c/distance:Double.NaN;
-   text=OverlayText.format(lph,speed,FuelModel.calibrated(saved),mean,mode);
+   double mean=BarAverage.mean(System.currentTimeMillis(),prefs.getLong("bar_period_start",0),prefs.getLong("bar_block_count",0),number("bar_block_sum",0),c);
+   boolean idle=OverlayText.fresh(now,prefs.getLong("bar_idle_at",0),3000);
+   text=OverlayText.accumulated(lph,speed,mean,idle);
   }
   Rect bounds=wm.getMaximumWindowMetrics().getBounds();
   int w=bounds.width(),h=bounds.height();
