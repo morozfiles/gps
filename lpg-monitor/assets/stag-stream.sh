@@ -4,6 +4,15 @@
 mac=142B2FD95496; sock=/dev/socket/goc_spp
 [ "$(getprop init.svc.blink)" = running ] && [ -S "$sock" ] || { echo NO_GOC_SOCKET >&2; exit 1; }
 [ "$(sha256sum /system/bin/blink | cut -d ' ' -f 1)" = 3c5d996500a560fd3301f62728b8d0b2ea87e2ba3852bd285f495607575c8d7a ] || { echo DIFFERENT_BLINK >&2; exit 1; }
+blink_identity(){
+ pid=$(pidof blink 2>/dev/null)
+ case "$pid" in ""|*[!0-9]*) return 1;; esac
+ [ "$(readlink /proc/"$pid"/exe 2>/dev/null)" = /system/bin/blink ] || return 1
+ tick=$(awk '{print $22}' /proc/"$pid"/stat 2>/dev/null)
+ [ -n "$tick" ] || return 1
+ printf "%s:%s" "$pid" "$tick"
+}
+initial_blink=$(blink_identity) || { echo BLINK_NOT_READY >&2; exit 1; }
 boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ] || exit 1
 lock=/data/local/tmp/fyt-remote-$boot
@@ -37,14 +46,26 @@ cleanup(){
  [ "$closing" = 0 ] || return
  closing=1
  released=0; sent=0; slot=; ownerpid=
+ current_blink=$(blink_identity)
+ if [ -n "$current_blink" ] && [ "$current_blink" != "$initial_blink" ]; then
+  released=1; echo "RELEASE_EVENT BLINK_INSTANCE_CHANGED" >&2
+ fi
+ if [ "$confirmed" = 1 ] && [ "$released" = 0 ] && [ -n "$capture" ] && kill -0 "$capture" 2>/dev/null; then
+  # A disconnect during suspend may already have released our target. Require
+  # a target-specific disconnect event and no later currently-owned slot.
+  if [ -z "$(owner)" ] && tail -n +$((baseline+1)) "$lock/log" | grep -i "$mac" | grep -E "on_spp_disconnected start spp_num" >/dev/null; then
+   released=1; echo "RELEASE_EVENT TARGET_ALREADY_DISCONNECTED" >&2
+  fi
+ fi
  # Request targeted disconnect while the original socket is still held.
  # The lifecycle capture must still be alive and the original blink PID unchanged.
- if [ "$confirmed" = 1 ] && [ -n "$capture" ] && kill -0 "$capture" 2>/dev/null; then
+ if [ "$confirmed" = 1 ] && [ "$released" = 0 ] && [ -n "$capture" ] && kill -0 "$capture" 2>/dev/null; then
   set -- $(owner)
   if [ "$#" = 2 ]; then slot=$1; ownerpid=$2; fi
   case "$slot" in
    5|6|7|8)
-    if [ "$(cat /proc/"$ownerpid"/comm 2>/dev/null)" = blink ] &&
+    if [ "$(blink_identity)" = "$initial_blink" ] && [ "${initial_blink%%:*}" = "$ownerpid" ] &&
+       [ "$(cat /proc/"$ownerpid"/comm 2>/dev/null)" = blink ] &&
        [ "$(readlink /proc/"$ownerpid"/exe 2>/dev/null)" = /system/bin/blink ] &&
        [ "$(getprop init.svc.blink)" = running ] &&
        [ "$(sha256sum /system/bin/blink | cut -d ' ' -f 1)" = 3c5d996500a560fd3301f62728b8d0b2ea87e2ba3852bd285f495607575c8d7a ] &&
@@ -75,9 +96,10 @@ cleanup(){
  echo LOCAL_CLOSE_DONE >&2
  [ -z "$capture" ] || { kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; }
  rm -f "$lock/input" "$lock/log"
- if [ "$clean" = 1 ] || [ "$confirmed" = 1 ]; then
-  if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then rmdir "$lock"; fi
- fi
+ # This directory was created exclusively by this invocation. Never
+ # remove an existing/foreign lock on entry. Release our local lock only
+ # after our own socket process has exited, even for failed handshakes.
+ if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then rmdir "$lock" || echo LOCAL_LOCK_REMOVE_FAILED >&2; fi
  if [ "$released" = 1 ]; then echo TARGET_DISCONNECT_OBSERVED >&2
  elif [ "$confirmed" = 1 ]; then echo TARGET_RELEASE_UNVERIFIED >&2
  else echo TARGET_CONNECTION_NOT_CONFIRMED >&2; fi

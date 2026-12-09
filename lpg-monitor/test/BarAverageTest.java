@@ -28,9 +28,11 @@ public final class BarAverageTest {
   check(OverlayText.accumulated(1.3,0,10,false).equals("10.0 л/100 км"));
   check(OverlayText.accumulated(1.3,0,10,true).equals("1.3 л/ч"));
   check(OverlayText.accumulated(4,50,10,true).equals("10.0 л/100 км"));
-  check(OverlayText.accumulated(1.3,Double.NaN,10,true).equals("— л/100 км"));
-  check(OverlayText.accumulated(Double.NaN,50,10,false).equals("— л/100 км"));
+  check(OverlayText.accumulated(1.3,Double.NaN,10,true).equals("10.0 л/100 км"));
+  check(OverlayText.accumulated(Double.NaN,50,10,false).equals("10.0 л/100 км"));
   check(OverlayText.accumulated(4,50,Double.NaN,false).equals("— л/100 км"));
+  check(OverlayText.accumulated(Double.NaN,Double.NaN,10,true).equals("10.0 л/100 км"));
+  check(OverlayText.accumulated(Double.NaN,Double.NaN,Double.NaN,false).equals("— л/100 км"));
   System.out.println("PASS: 30 second cumulative average, persistence, 48h expiry, 3 minute idle and valid display");
  }
 }

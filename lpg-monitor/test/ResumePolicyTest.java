@@ -6,6 +6,12 @@ public final class ResumePolicyTest{
   check(!ResumePolicy.slept(0,100));check(ResumePolicy.slept(500,2500));
   check(ResumePolicy.retry(1,false));check(!ResumePolicy.retry(4,false));check(!ResumePolicy.retry(0,true));
   check(ResumePolicy.delay(1)==4000&&ResumePolicy.delay(9)==30000);
+  check(!ResumePolicy.hardBlock(true,"TARGET_CONNECTION_NOT_CONFIRMED","NO_TARGET_CONFIRMATION"));
+  check(!ResumePolicy.hardBlock(true,"TARGET_RELEASE_UNKNOWN","NO_GOC_SOCKET"));
+  check(ResumePolicy.hardBlock(true,"TARGET_RELEASE_UNVERIFIED","lost"));
+  check(ResumePolicy.hardBlock(true,"TARGET_RELEASE_UNKNOWN","SESSION_LOCKED"));
+  check(ResumePolicy.hardBlock(false,"TARGET_DISCONNECT_OBSERVED","lost"));
+  check(ResumePolicy.WAKE_SETTLE_MS==8000&&ResumePolicy.COOLDOWN_MS==60000);
   TripFuel t=new TripFuel();t.add(1,100,10,0,0,true);t.add(2,100,10,10,0,true);t.discontinuity();t.add(3,100,10,30,0,true);
   check(t.metres==10&&t.exposure==100&&t.uncovered==1);
   t.add(4,100,10,40,0,true);check(t.metres==20&&t.exposure==200);

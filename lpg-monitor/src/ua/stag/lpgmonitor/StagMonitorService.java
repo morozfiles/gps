@@ -85,19 +85,21 @@ public final class StagMonitorService extends Service {
   long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
  }
  private void supervise(){
-  int failures=0;long seenWake=wakeGeneration,clock=sleepClock();boolean blocked=false,wasAsleep=paused;
+  int failures=0;long seenWake=wakeGeneration,clock=sleepClock(),retryAt=0;boolean blocked=false,wasAsleep=paused;
   try{
    while(!stop&&prefs.getBoolean("resume_requested",false)){
     boolean awake=interactive();
     long currentClock=sleepClock(),generation=wakeGeneration;
     if(generation!=seenWake||ResumePolicy.slept(clock,currentClock)||(wasAsleep&&awake)){
-     failures=0;blocked=false;seenWake=generation;model.discontinuity();trip.discontinuity();
-     if(awake){publish("Пробуждение • восстановление STAG",false);Thread.sleep(1800);}
+     failures=0;blocked=false;retryAt=0;seenWake=generation;model.discontinuity();trip.discontinuity();
+     if(awake){bootReadyAt=SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS;publish("Пробуждение • ожидаем готовность Bluetooth",false);}
     }
     clock=currentClock;wasAsleep=!awake;
     if(!ResumePolicy.shouldRun(!stop,awake)){publish("Сон магнитолы • чтение приостановлено",false);Thread.sleep(1000);continue;}
     if(SystemClock.elapsedRealtime()<bootReadyAt){Thread.sleep(500);continue;}
-    if(!ResumePolicy.retry(failures,blocked)){Thread.sleep(1000);continue;}
+    if(blocked){Thread.sleep(1000);continue;}
+    if(SystemClock.elapsedRealtime()<retryAt){Thread.sleep(500);continue;}
+    if(failures>=ResumePolicy.MAX_FAILURES)failures=0;
     ready=false;broken=false;bridgeStatus="";queue.clear();lastFrame=0;rate=Double.NaN;stopReason="";
     long before=sleepClock(),beforeWake=wakeGeneration;
     publish(failures==0?"Восстановление STAG":"Повтор подключения STAG",false);
@@ -105,14 +107,15 @@ public final class StagMonitorService extends Service {
     runReader();
     if(stop)break;
     model.discontinuity();trip.discontinuity();
-    if(!localExitVerified||releaseState.equals("TARGET_RELEASE_UNVERIFIED")||stopReason.contains("SESSION_LOCKED")||stopReason.contains("DIFFERENT_BLINK")||stopReason.contains("USB изменился"))blocked=true;
+    blocked=ResumePolicy.hardBlock(localExitVerified,releaseState,stopReason);
     if(model.total.frames>framesBefore)failures=0;
     failures++;
     if(!interactive()||wakeGeneration!=beforeWake||ResumePolicy.slept(before,sleepClock())){wasAsleep=true;continue;}
     if(ResumePolicy.retry(failures,blocked)){
      long until=SystemClock.elapsedRealtime()+ResumePolicy.delay(failures);
      while(!stop&&interactive()&&wakeGeneration==beforeWake&&SystemClock.elapsedRealtime()<until)Thread.sleep(250);
-    }else publish(stopReason+" • восстановление при следующем пробуждении",false);
+    }else if(blocked)publish(stopReason+" • автоматический повтор заблокирован до безопасного восстановления",false);
+    else {retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;publish(stopReason+" • повтор через 60 с",false);}
    }
   }catch(InterruptedException ignored){Thread.currentThread().interrupt();}
   finally{
@@ -168,9 +171,10 @@ public final class StagMonitorService extends Service {
    try{if(data!=null)data.join(1000);if(err!=null)err.join(1000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
    localExitVerified=exited&&(data==null||!data.isAlive())&&(err==null||!err.isAlive());
    if(!localExitVerified)stopReason+=" • завершение процесса не подтверждено";
-   else if(!bridgeStatus.isEmpty()&&model.total.frames==0)stopReason+=" • "+bridgeStatus;
+   if(!bridgeStatus.isEmpty())stopReason+=" • "+bridgeStatus;
    String releaseInfo=releaseState.isEmpty()?"TARGET_RELEASE_UNKNOWN":releaseState;
-   try(FileOutputStream log=openFileOutput(JOURNAL,MODE_APPEND)){String events;synchronized(releaseLog){events=releaseLog.toString();}log.write(("\n=== STAG RELEASE ===\n"+events+releaseInfo+"\nLOCAL_EXIT_VERIFIED="+localExitVerified+"\n").getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}
+   // Keep the actual bridge failure in the journal even after earlier successful trips.
+   try(FileOutputStream log=openFileOutput(JOURNAL,MODE_APPEND)){String events;synchronized(releaseLog){events=releaseLog.toString();}log.write(("\n=== STAG RELEASE ===\n"+events+"BRIDGE_STATUS="+bridgeStatus+"\nSTOP_REASON="+stopReason+"\n"+releaseInfo+"\nLOCAL_EXIT_VERIFIED="+localExitVerified+"\n").getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}
    prefs.edit().putString("release_state",releaseInfo).apply();
    publish(stopReason+" • "+releaseInfo,false);
    if(!localExitVerified)stopReason+=" • повтор заблокирован до проверки соединения";
