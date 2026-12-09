@@ -4,24 +4,39 @@
 mac=142B2FD95496; sock=/dev/socket/goc_spp
 [ "$(getprop init.svc.blink)" = running ] && [ -S "$sock" ] || { echo NO_GOC_SOCKET >&2; exit 1; }
 [ "$(sha256sum /system/bin/blink | cut -d ' ' -f 1)" = 3c5d996500a560fd3301f62728b8d0b2ea87e2ba3852bd285f495607575c8d7a ] || { echo DIFFERENT_BLINK >&2; exit 1; }
+# FYT blink forks: parent and child share the same executable.
+# Select the unique verified owner of the listening GOC SPP socket,
+# not merely a process named blink. No serial port is opened here.
+blink_listener_inode(){
+ awk -v path="$sock" '$8==path && $4=="00010000" && $5=="0001" && $6=="01" {print $7}' /proc/net/unix
+}
+blink_has_listener(){
+ for descriptor in /proc/"$1"/fd/*; do
+  if [ "$(readlink "$descriptor" 2>/dev/null)" = "socket:[$2]" ]; then return 0; fi
+ done
+ return 1
+}
 blink_identity(){
- # Prefer Android init's service PID when present. Otherwise validate
- # each candidate; never accept a process solely because of its name.
+ inode=$(blink_listener_inode)
+ case "$inode" in ""|*[!0-9]*) echo BLINK_LISTENER_UNVERIFIED >&2; return 1;; esac
  candidates="$(getprop init.svc_debug_pid.blink) $(pidof blink 2>/dev/null)"
  found=
  for pid in $candidates; do
   case "$pid" in ""|*[!0-9]*) continue;; esac
   [ "$(readlink /proc/"$pid"/exe 2>/dev/null)" = /system/bin/blink ] || continue
+  blink_has_listener "$pid" "$inode" || continue
   tick=$(awk '{print $22}' /proc/"$pid"/stat 2>/dev/null)
   case "$tick" in ""|*[!0-9]*) continue;; esac
   identity="$pid:$tick"
-  if [ -n "$found" ] && [ "$found" != "$identity" ]; then return 1; fi
+  if [ -n "$found" ] && [ "$found" != "$identity" ]; then echo BLINK_LISTENER_AMBIGUOUS >&2; return 1; fi
   found="$identity"
  done
- [ -n "$found" ] || return 1
+ [ -n "$found" ] || { echo BLINK_LISTENER_OWNER_UNVERIFIED >&2; return 1; }
+ [ "$(blink_listener_inode)" = "$inode" ] || { echo BLINK_LISTENER_CHANGED >&2; return 1; }
  printf "%s" "$found"
 }
-initial_blink=$(blink_identity) || { echo BLINK_NOT_READY >&2; exit 1; }
+initial_blink=$(blink_identity) || exit 1
+echo "RELEASE_EVENT BLINK_LISTENER_IDENTITY=$initial_blink" >&2
 boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ] || exit 1
 lock=/data/local/tmp/fyt-remote-$boot
