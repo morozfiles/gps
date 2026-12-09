@@ -12,12 +12,23 @@ public final class StagMonitorService extends Service {
  static volatile boolean active=false;
  static final String STOP="STOP_STAG",CHANNEL="lpg_stag",JOURNAL="last-stag.txt";
  private volatile boolean stop,ready,broken,paused;
- private volatile long wakeGeneration;
+ private volatile long wakeGeneration,sessionGeneration;
+ private volatile boolean sessionRunning;
+ private PowerManager.WakeLock cleanupWake;
  private boolean receiverRegistered;
  private boolean localExitVerified;
  private volatile String releaseState="";
  private final StringBuilder releaseLog=new StringBuilder();
- private final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){paused=true;}else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())){paused=false;wakeGeneration++;}}};
+ private final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
+  if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){paused=true;wakeGeneration++;if(sessionRunning)holdCleanupWake();}
+  else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())){paused=false;wakeGeneration++;}
+ }};
+ private synchronized void holdCleanupWake(){
+  try{if(cleanupWake==null){PowerManager pm=getSystemService(PowerManager.class);if(pm==null)return;cleanupWake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"LPG:STAG-teardown");cleanupWake.setReferenceCounted(false);}
+   if(!cleanupWake.isHeld())cleanupWake.acquire(ResumePolicy.CLEANUP_WAKE_MS);
+  }catch(RuntimeException ignored){}
+ }
+ private synchronized void releaseCleanupWake(){try{if(cleanupWake!=null&&cleanupWake.isHeld())cleanupWake.release();}catch(RuntimeException ignored){}}
  private boolean interactive(){PowerManager pm=getSystemService(PowerManager.class);return pm!=null&&pm.isInteractive();}
  private static long sleepClock(){return SystemClock.elapsedRealtime()-SystemClock.uptimeMillis();}
  private double saved(String key){double v=Double.longBitsToDouble(prefs.getLong(key,0));return Double.isFinite(v)&&v>=0?v:0;}
@@ -38,7 +49,7 @@ public final class StagMonitorService extends Service {
  private Set<String> usb(){try{UsbManager m=getSystemService(UsbManager.class);if(m==null)return null;Set<String> a=new HashSet<>();for(UsbDevice d:m.getDeviceList().values())a.add(d.getDeviceName()+":"+d.getVendorId()+":"+d.getProductId());return a;}catch(Exception e){return null;}}
  private void guard()throws IOException{
   if(stop)throw new InterruptedIOException("STOP");
-  if(!interactive())throw new InterruptedIOException("Сон магнитолы");
+  if(!interactive()||wakeGeneration!=sessionGeneration)throw new InterruptedIOException("Сон/пробуждение магнитолы");
   Set<String> current=usb();
   if(initialUsb==null||current==null||!current.containsAll(initialUsb))throw new IOException("USB изменился — STAG остановлен");
   if(broken)throw new IOException("Поток STAG закрыт");
@@ -102,9 +113,10 @@ public final class StagMonitorService extends Service {
     if(failures>=ResumePolicy.MAX_FAILURES)failures=0;
     ready=false;broken=false;bridgeStatus="";queue.clear();lastFrame=0;rate=Double.NaN;stopReason="";
     long before=sleepClock(),beforeWake=wakeGeneration;
+    sessionGeneration=beforeWake;sessionRunning=true;
     publish(failures==0?"Восстановление STAG":"Повтор подключения STAG",false);
     int framesBefore=model.total.frames;
-    runReader();
+    try{runReader();}finally{sessionRunning=false;releaseCleanupWake();}
     if(stop)break;
     model.discontinuity();trip.discontinuity();
     blocked=ResumePolicy.hardBlock(localExitVerified,releaseState,stopReason);
@@ -128,7 +140,7 @@ public final class StagMonitorService extends Service {
   try{
    initialUsb=usb();if(initialUsb==null)throw new IOException("Нет контроля USB");
    String script=load(getAssets().open("stag-stream.sh"));
-   if(stop)throw new InterruptedIOException("STOP");
+   guard();
    bridge=new ProcessBuilder("su","-c",script).start();final java.lang.Process proc=bridge;
    control=proc.getOutputStream();
    err=new Thread(()->{try(BufferedReader r=new BufferedReader(new InputStreamReader(proc.getErrorStream(),StandardCharsets.UTF_8))){String line;while((line=r.readLine())!=null){if("TARGET_READY".equals(line))ready=true;
@@ -162,8 +174,9 @@ public final class StagMonitorService extends Service {
    normal=true;
   }catch(Exception e){normal=stop;stopReason=stop?"Остановлено пользователем":("STAG остановлен: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()));}
   finally{
+   publish("STAG • закрытие соединения",false);
    if(journal!=null)try{journal.close();}catch(IOException ignored){}
-   if(control!=null){if(ready)try{send(control,"STOP");}catch(IOException ignored){}try{control.close();}catch(IOException ignored){}}
+   if(control!=null){try{send(control,"STOP");}catch(IOException ignored){}try{control.close();}catch(IOException ignored){}}
    java.lang.Process p=bridge;
    boolean exited=p==null;
    if(p!=null){try{exited=p.waitFor(15000,TimeUnit.MILLISECONDS);if(!exited){p.destroy();exited=p.waitFor(2000,TimeUnit.MILLISECONDS);}}catch(Exception ignored){}}
@@ -180,6 +193,6 @@ public final class StagMonitorService extends Service {
    if(!localExitVerified)stopReason+=" • повтор заблокирован до проверки соединения";
   }
  }
- @Override public void onDestroy(){stop=true;if(receiverRegistered){unregisterReceiver(screen);receiverRegistered=false;}super.onDestroy();}
+ @Override public void onDestroy(){if(sessionRunning)holdCleanupWake();stop=true;if(receiverRegistered){unregisterReceiver(screen);receiverRegistered=false;}if(!sessionRunning)releaseCleanupWake();super.onDestroy();}
  @Override public IBinder onBind(Intent i){return null;}
 }
