@@ -60,6 +60,7 @@ class NavService: Service(), LocationListener {
     private val comparisonDr=IndependentNetworkDr()
     private lateinit var learnedDr:AdaptiveDrLearning
     private val gpsConsensus=GpsFixConsensus()
+    private val externalRecovery=FytExternalRecovery()
     private var gpsQuarantined=false
     private var quarantineRecoveryCount=0
     private var quarantineRecoveryLast=0L
@@ -918,6 +919,7 @@ class NavService: Service(), LocationListener {
         learnedDr.resetSegment()
         State.recentTrustedGps=null
         gpsQuarantined=true
+        externalRecovery.reset()
         gpsConsensus.clear()
         quarantineRecoveryCount=0
         quarantineRecoveryLast=0L
@@ -944,6 +946,7 @@ class NavService: Service(), LocationListener {
     }
 
     private fun resetQuarantineEvidence(message:String){
+        externalRecovery.reset()
         quarantineRecoveryCount=0
         quarantineRecoveryLast=0L
         quarantineRecoverySince=0L
@@ -984,6 +987,33 @@ class NavService: Service(), LocationListener {
             resetQuarantineEvidence("GPS в карантине · скорость или география неверна")
             return false
         }
+        // A long DR outage can leave every geographic anchor wrong.
+        // Recover a moving external stream using only its NEW fixes and
+        // actual motion. Do not feed unverified distant fixes into DR.
+        if(BuildConfig.FYT7870_HEAD_UNIT && location.isMock &&
+            location.hasSpeed() && kmh>=3.0){
+            val obdNow=correctedSpeed()?.takeIf{State.speed!=null && now-speedTime in 0L..3500L}
+            val result=externalRecovery.add(FytExternalRecovery.Fix(
+                location.latitude,location.longitude,kmh,location.accuracy.toDouble(),
+                location.elapsedRealtimeNanos/1_000_000L),obdNow)
+            State.gpsSpoofStatus="GM906BT: проверка движения ${result.duration/1000}/${result.required/1000} с · ${result.reason}"
+            if(!result.accepted)return false
+            gpsQuarantined=false
+            gpsConsensus.clear()
+            gpsRecoveryCount=max(gpsReturnFixes,result.count)
+            gpsRecoveryLast=now
+            gpsRecoverySince=now-result.duration
+            quarantineCandidate=null
+            quarantineRecoveryCount=0
+            quarantineRecoveryLast=0L
+            quarantineRecoverySince=0L
+            quarantineRouteOnlyEvidence=false
+            quarantineTravelMeters=0.0
+            lastGpsTeleport=0L
+            externalRecovery.reset()
+            return true
+        }
+        externalRecovery.reset()
         val network=State.networkFix?.takeIf{
             it.source=="Wi-Fi/сеть" && now-it.elapsedMs in 0L..15_000L &&
                 it.accuracy in 1f..100f
@@ -1538,7 +1568,7 @@ class NavService: Service(), LocationListener {
         val now=SystemClock.elapsedRealtime()
         lastGpsPacketMs=now // Keep observing even invalid GNSS in OBD mode.
         val ageNanos=SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos
-        if(ageNanos<0L || ageNanos>8_000_000_000L)return
+        if(ageNanos<0L || ageNanos>(if(external)2_500_000_000L else 8_000_000_000L))return
         if(BuildConfig.FYT7870_HEAD_UNIT) {
             if(external)State.fytExternalGpsMs=now
             else State.fytInternalGpsMs=now
@@ -1614,7 +1644,7 @@ class NavService: Service(), LocationListener {
                     " · скорость >180 км/ч" else ""))
             return
         }
-        if(!location.hasAccuracy() || location.accuracy>50f) {
+        if(!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 1f..50f) {
             State.gpsText="GPS: низкая точность"
             if(gpsQuarantined)resetQuarantineEvidence(
                 "GPS в карантине · недостаточная точность")
@@ -1630,6 +1660,13 @@ class NavService: Service(), LocationListener {
         }
         val freshObd=State.speed!=null && now-speedTime<3500L
         val obd=if(freshObd)correctedSpeed()?:0.0 else 0.0
+        // On FYT enter the independent moving-stream verifier before
+        // comparing with an old anchor. A GPS recovery is not a teleport.
+        if(external && !gpsQuarantined && location.hasSpeed() &&
+            kmh!=null && kmh>=3.0 && (State.dr ||
+                (gps!=null && now-gpsTime>FytGpsFailover.GPS_TIMEOUT_MS))){
+            quarantineGps(now,"GM906BT: восстановление после потери сигнала")
+        }
         // Compare with last trusted fix ONLY before quarantine. During
         // recovery that old anchor may be hours/kilometres stale and must
         // not erase a healthy GM906BT candidate series on every packet.
@@ -1641,7 +1678,7 @@ class NavService: Service(), LocationListener {
                     location.accuracy*2.5+250.0
                 if(jump>1000.0 && jump>plausible) {
                     quarantineGps(now,"GPS: невозможный скачок >1 км")
-                    return
+                    if(!external)return
                 }
             }
         }
@@ -1687,7 +1724,7 @@ class NavService: Service(), LocationListener {
                 val maxDistance=max(65.0, max(obd,
                     kmh?:0.0)/3.6*dt + location.accuracy*2.5 + 35.0)
                 if(previous.distanceTo(location)>maxDistance) {
-                    if(external && State.dr){
+                    if(external){
                         quarantineGps(now,"GM906BT: новый поток после потери GPS")
                     }else{
                         State.gpsText="GPS: скачок координат отклонён"
@@ -1717,6 +1754,7 @@ class NavService: Service(), LocationListener {
         }
         // Valid-looking fixes alone never release quarantine. First compare
         // multiple samples against the independent network/DR anchor.
+        val recoveringExternal=external && gpsQuarantined && kmh!=null && kmh>=3.0
         if(gpsQuarantined && !allowGpsRecovery(
                 location,kmh?:if(external && freshObd)obd else null,now)){
             State.gpsText=State.gpsSpoofStatus
@@ -1747,6 +1785,11 @@ class NavService: Service(), LocationListener {
             acceptedPosition.accuracy,"GPS",now)
         lastAcceptedGps=now
         State.markRawGpsApproved(now)
+        if(recoveringExternal && State.dr && !gpsQuarantined){
+            stopDr()
+            State.navFix=State.recentTrustedGps
+            State.message="GM906BT: возврат к GPS по проверенному движению"
+        }
         // Learn ONLY from trusted GPS fixes in the explicit two-track
         // experiment. These measurements never enter the test DR estimator.
         if(State.diagnosticRunning && !gpsQuarantined &&
@@ -1763,7 +1806,9 @@ class NavService: Service(), LocationListener {
             "${gpsConsensus.sampleCount} точек; ~"+
             location.accuracy.toInt()+" м"
         if(!gpsQuarantined)
-            State.gpsSpoofStatus="GPS: приняты только проверенные координаты"
+            State.gpsSpoofStatus=if(recoveringExternal)
+                "GM906BT восстановлен · без привязки к старту или маршруту"
+                else "GPS: приняты только проверенные координаты"
         motion.setGeomagneticDeclination(location)
 
         if(location.hasBearing() && kmh!=null && kmh>=5.0 &&
