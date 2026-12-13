@@ -12,6 +12,12 @@ class FytExternalRecoveryTest {
         for(i in 0..4)assertFalse(recovery.add(fix(i,51.0),36.0).accepted)
         assertTrue(recovery.add(fix(5,51.0),36.0).accepted)
     }
+    @Test fun sparseButConsistentExternalFixesCanRecover(){
+        val r=FytExternalRecovery()
+        assertFalse(r.add(fix(0),36.0).accepted)
+        assertFalse(r.add(fix(3),36.0).accepted)
+        assertTrue(r.add(fix(6),36.0).accepted)
+    }
     @Test fun frozenCoordinateAndMismatchedSpeedStayInDr(){
         val r=FytExternalRecovery()
         for(i in 0..20)assertFalse(r.add(fix(i,step=0.0),36.0).accepted)

@@ -1457,8 +1457,8 @@ class GoogleDrMapActivity:Activity() {
 
     private fun navigationTilt(speedKmh:Double?):Float =
         if(inspectingBuildings3d)
-            max(NavigationCameraMath.tilt(speedKmh),50f)
-        else NavigationCameraMath.tilt(speedKmh)
+            max(NavigationCameraMath.tilt(speedKmh,BuildConfig.FYT7870_HEAD_UNIT),50f)
+        else NavigationCameraMath.tilt(speedKmh,BuildConfig.FYT7870_HEAD_UNIT)
 
     /** Toggle actual 3D geometry, and use a tilted camera only in 3D preview. */
     private fun toggleBuildings3dPreview(){
@@ -2343,12 +2343,13 @@ class GoogleDrMapActivity:Activity() {
         val f=State.navFix?:return false
         val now=SystemClock.elapsedRealtime()
         val obd=State.obdSpeedKmh()?.takeIf{now-State.speedUpdatedElapsedMs in 0L..3500L}
+        val timeout=FytGpsFailover.timeoutMs(obd,BuildConfig.FYT7870_HEAD_UNIT)
         val gpsSpeed=State.gpsSpeedKmh?.takeIf{
-            now-State.gpsSpeedUpdatedElapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS
+            now-State.gpsSpeedUpdatedElapsedMs in 0L..timeout
         }
         return f.source=="GPS" && f.accuracy in 0f..(if(BuildConfig.FYT7870_HEAD_UNIT)50f else 30f) &&
-            now-f.elapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS &&
-            !FytGpsFailover.shouldUseObd(gpsSpeed,obd,now-f.elapsedMs) &&
+            now-f.elapsedMs in 0L..timeout &&
+            !FytGpsFailover.shouldUseObd(gpsSpeed,obd,now-f.elapsedMs,BuildConfig.FYT7870_HEAD_UNIT) &&
             (State.gpsSpeedKmh?:0.0)<=180.0 &&
             (BuildConfig.FYT7870_HEAD_UNIT ||
                 !AirAlerts.autoNavigationAlertActive())
@@ -2392,21 +2393,22 @@ class GoogleDrMapActivity:Activity() {
                     (if(BuildConfig.FYT_GOOGLE_KEY_FALLBACK)
                         " · Google API: проверь доступ FYT" else "")
             }
+            val timeout=FytGpsFailover.timeoutMs(obd,BuildConfig.FYT7870_HEAD_UNIT)
             val gpsSpeed=State.gpsSpeedKmh?.takeIf {
                 State.gpsSpeedUpdatedElapsedMs>0L &&
-                now-State.gpsSpeedUpdatedElapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS &&
+                now-State.gpsSpeedUpdatedElapsedMs in 0L..timeout &&
                 it.isFinite() && it in 0.0..180.0
             }
             val fastFallback=FytGpsFailover.shouldUseObd(gpsSpeed,obd,
-                raw?.takeIf{it.source=="GPS"}?.let{now-it.elapsedMs}?:Long.MAX_VALUE)
+                raw?.takeIf{it.source=="GPS"}?.let{now-it.elapsedMs}?:Long.MAX_VALUE,BuildConfig.FYT7870_HEAD_UNIT)
             val gpsTrustedForSpeed=!fastFallback && raw!=null && raw.source=="GPS" &&
                 !State.dr &&
                 (BuildConfig.FYT7870_HEAD_UNIT ||
                     !AirAlerts.autoNavigationAlertActive()) &&
                 raw.accuracy in 0f..(if(BuildConfig.FYT7870_HEAD_UNIT)50f else 30f) &&
-                now-raw.elapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS && gpsSpeed!=null
+                now-raw.elapsedMs in 0L..timeout && gpsSpeed!=null
             val selectedSpeed=NavigationSpeedSelector.choose(
-                State.dr,gpsTrustedForSpeed,gpsSpeed,obd)
+                State.dr,gpsTrustedForSpeed,gpsSpeed,obd,BuildConfig.FYT7870_HEAD_UNIT)
             latestSpeedKmh=selectedSpeed.kmh
             displayedSpeedSource=selectedSpeed.source
             speedNumber.text=selectedSpeed.kmh?.roundToInt()?.toString()?:"—"
@@ -2433,7 +2435,7 @@ class GoogleDrMapActivity:Activity() {
                     (BuildConfig.FYT7870_HEAD_UNIT ||
                         !AirAlerts.autoNavigationAlertActive()) &&
                     raw.accuracy in 0f..50f &&
-                    now-raw.elapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS &&
+                    now-raw.elapsedMs in 0L..timeout &&
                     (gpsSpeed?:0.0)<=180.0 &&
                     // A manual route must not snap to a confident-looking
                     // spoofed fix far away from the selected road geometry.

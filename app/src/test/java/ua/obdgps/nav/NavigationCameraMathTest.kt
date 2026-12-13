@@ -23,6 +23,13 @@ class NavigationCameraMathTest {
             NavigationCameraMath.zoom(60.0,null))
     }
 
+    @Test fun fytTiltStartsHighAndReachesSdkLimit(){
+        assertEquals(64f,NavigationCameraMath.tilt(0.0,true),0.01f)
+        assertTrue(NavigationCameraMath.tilt(10.0,true)>64f)
+        assertEquals(67.5f,NavigationCameraMath.tilt(100.0,true),0.01f)
+        assertEquals(67.5f,NavigationCameraMath.tilt(180.0,true),0.01f)
+        assertEquals(42f,NavigationCameraMath.tilt(0.0),0.01f)
+    }
     @Test fun lowSpeedShowsWiderRoadOverview() {
         assertEquals(17.85f,NavigationCameraMath.zoom(0.0,null),0.02f)
         assertTrue(NavigationCameraMath.zoom(15.0,35.0)<18.1f)

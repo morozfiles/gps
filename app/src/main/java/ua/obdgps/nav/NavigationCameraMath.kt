@@ -35,9 +35,12 @@ internal object NavigationCameraMath {
         return (normal+turnBoost).coerceIn(16.55,18.8).toFloat()
     }
 
-    fun tilt(speedKmh:Double?):Float {
+    fun tilt(speedKmh:Double?,fyt:Boolean=false):Float {
         val speed=(speedKmh?:0.0).takeIf{it.isFinite()}?.coerceIn(0.0,180.0)?:0.0
-        // FYT windshield-like view: much stronger perspective while driving.
+        // The Maps SDK permits at most 67.5 degrees at the guidance zoom.
+        // Keep a nearly full perspective even at crawling speed on FYT.
+        if(fyt)return (64.0+speed.coerceAtMost(80.0)/80.0*3.5).toFloat()
+        // Original phone profile.
         // Maps SDK caps the effective tilt according to zoom and renderer.
         val angle=when {
             speed<8.0 -> 42.0+speed/8.0*9.0

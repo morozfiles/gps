@@ -61,6 +61,8 @@ class NavService: Service(), LocationListener {
     private lateinit var learnedDr:AdaptiveDrLearning
     private val gpsConsensus=GpsFixConsensus()
     private val externalRecovery=FytExternalRecovery()
+    private var lastFytExternalFixNanos=0L
+    private var lastFytInternalFixNanos=0L
     private var gpsQuarantined=false
     private var quarantineRecoveryCount=0
     private var quarantineRecoveryLast=0L
@@ -1044,7 +1046,16 @@ class NavService: Service(), LocationListener {
                 kmh,correctedSpeed(),location.accuracy.toDouble())
         // Allow recovery despite moderate DR/network drift, but retain
         // a longer motion verification window and gross network veto.
-        val evidence=if(externalMoving)
+        // While stationary, the last accepted nearby external position is
+        // evidence too, even if the DR route cursor has drifted away.
+        val parkedAnchor=BuildConfig.FYT7870_HEAD_UNIT && location.isMock &&
+            kmh<=FytGpsFailover.STATIONARY_MAX_KMH &&
+            FytGpsFailover.stationary(correctedSpeed()?.takeIf{State.speed!=null && now-speedTime in 0L..3500L}) &&
+            gps?.let{acceptedExternalReceiver && now-gpsTime in 0L..120000L &&
+                it.distanceTo(location)<=max(65.0,location.accuracy*2.0)}==true &&
+            (netGap==null || netGap<=250.0)
+        val evidence=if(parkedAnchor)FytGpsRecoveryPolicy.Evidence.INDEPENDENT
+        else if(externalMoving)
             FytGpsRecoveryPolicy.Evidence.ROUTE_WITH_MOTION
         else FytGpsRecoveryPolicy.evaluate(
             drGap,State.driftMeters,netGap,
@@ -1097,8 +1108,10 @@ class NavService: Service(), LocationListener {
         val required=if(quarantineRouteOnlyEvidence)
             FytGpsRecoveryPolicy.Evidence.ROUTE_WITH_MOTION
             else FytGpsRecoveryPolicy.Evidence.INDEPENDENT
-        val timeRequired=FytGpsRecoveryPolicy.requiredWindowMs(required)
-        val samplesRequired=FytGpsRecoveryPolicy.requiredSamples(required)
+        val timeRequired=if(parkedAnchor && !quarantineRouteOnlyEvidence)3000L
+            else FytGpsRecoveryPolicy.requiredWindowMs(required)
+        val samplesRequired=if(parkedAnchor && !quarantineRouteOnlyEvidence)3
+            else FytGpsRecoveryPolicy.requiredSamples(required)
         val movedEnough=!quarantineRouteOnlyEvidence ||
             FytGpsRecoveryPolicy.routeMotionEnough(
                 quarantineTravelMeters,kmh.toDouble(),stableMs)
@@ -1255,7 +1268,10 @@ class NavService: Service(), LocationListener {
             return
         }
         val currentGps=if(gpsQuarantined)null else gps
-        if(currentGps!=null && now-gpsTime<7500L) {
+        val gpsDisplayTimeout=if(BuildConfig.FYT7870_HEAD_UNIT)
+            FytGpsFailover.timeoutMs(correctedSpeed()?.takeIf{State.speed!=null && now-speedTime in 0L..3500L},true)
+            else 7500L
+        if(currentGps!=null && now-gpsTime in 0L..gpsDisplayTimeout) {
             var latitude=currentGps.latitude
             var longitude=currentGps.longitude
             var adjusted=false
@@ -1344,7 +1360,7 @@ class NavService: Service(), LocationListener {
         val recentInvalidGps=gpsQuarantined || !gpsRecent ||
             gpsSpeedUnavailable || recentTeleport ||
             (gpsSpeedRecent && !gpsMoving)
-        val eligible=MobileDrAutoStart.eligible(
+        val eligible=!BuildConfig.FYT7870_HEAD_UNIT && MobileDrAutoStart.eligible(
             autoEnabled=autoEnabled,alreadyDr=State.dr,
             routeActive=State.activeRouting,
             alertActive=AirAlerts.autoNavigationAlertActive(),
@@ -1356,8 +1372,8 @@ class NavService: Service(), LocationListener {
             (autoEnabled || State.activeRouting) && freshObd &&
             FytGpsFailover.shouldUseObd(
                 State.gpsSpeedKmh?.takeIf{
-                    now-State.gpsSpeedUpdatedElapsedMs in 0L..FytGpsFailover.GPS_TIMEOUT_MS
-                },obdKmh,if(gpsQuarantined || gps==null)Long.MAX_VALUE else now-gpsTime)
+                    now-State.gpsSpeedUpdatedElapsedMs in 0L..FytGpsFailover.timeoutMs(obdKmh,true)
+                },obdKmh,if(gpsQuarantined || gps==null)Long.MAX_VALUE else now-gpsTime,true)
         if(fastFytFallback){
             startDr(force=false)
         }else if(eligible){
@@ -1570,8 +1586,11 @@ class NavService: Service(), LocationListener {
         val ageNanos=SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos
         if(ageNanos<0L || ageNanos>(if(external)2_500_000_000L else 8_000_000_000L))return
         if(BuildConfig.FYT7870_HEAD_UNIT) {
-            if(external)State.fytExternalGpsMs=now
-            else State.fytInternalGpsMs=now
+            val stamp=location.elapsedRealtimeNanos
+            val previous=if(external)lastFytExternalFixNanos else lastFytInternalFixNanos
+            if(stamp<=previous)return
+            if(external){lastFytExternalFixNanos=stamp;State.fytExternalGpsMs=now}
+            else {lastFytInternalFixNanos=stamp;State.fytInternalGpsMs=now}
             // An independently plausible external stream should not be
             // interrupted by spoofed INTERNAL fixes during its recovery
             // window. Do not call it trusted until all checks below pass.
@@ -1613,7 +1632,7 @@ class NavService: Service(), LocationListener {
         // navigation coordinates, not a spoofed GPS location. Without a
         // route, the existing OBD/DR plausibility gates remain in force.
         val road=State.gpsFilterRoutePoints.takeIf{
-            State.activeRouting && it.size>=2
+            !external && State.activeRouting && it.size>=2
         }
         if(road!=null){
             val deviation=GpsFixConsensus.routeDistanceMeters(
@@ -1646,26 +1665,31 @@ class NavService: Service(), LocationListener {
         }
         if(!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy !in 1f..50f) {
             State.gpsText="GPS: низкая точность"
-            if(gpsQuarantined)resetQuarantineEvidence(
+            // A single inaccurate external fix is discarded, not a reset of
+            // the entire recovery. The verifier still checks the real gap.
+            if(gpsQuarantined && !external)resetQuarantineEvidence(
                 "GPS в карантине · недостаточная точность")
             return
         }
         val kmh=if(location.hasSpeed()) location.speed*3.6 else null
-        if(kmh!=null && kmh in 0.0..350.0) {
-            State.gpsSpeedKmh=kmh
-            State.gpsSpeedUpdatedElapsedMs=now
-        } else {
-            State.gpsSpeedKmh=null
-            State.gpsSpeedUpdatedElapsedMs=0L
+        if(!BuildConfig.FYT7870_HEAD_UNIT){
+            State.gpsSpeedKmh=kmh?.takeIf{it in 0.0..350.0}
+            State.gpsSpeedUpdatedElapsedMs=if(State.gpsSpeedKmh!=null)now else 0L
         }
-        val freshObd=State.speed!=null && now-speedTime<3500L
+        val freshObd=State.speed!=null && now-speedTime in 0L..3500L
         val obd=if(freshObd)correctedSpeed()?:0.0 else 0.0
         // On FYT enter the independent moving-stream verifier before
         // comparing with an old anchor. A GPS recovery is not a teleport.
         if(external && !gpsQuarantined && location.hasSpeed() &&
             kmh!=null && kmh>=3.0 && (State.dr ||
-                (gps!=null && now-gpsTime>FytGpsFailover.GPS_TIMEOUT_MS))){
-            quarantineGps(now,"GM906BT: восстановление после потери сигнала")
+                (gps!=null && now-gpsTime>FytGpsFailover.timeoutMs(if(freshObd)obd else null,true)))){
+            // Do not make a routine brief outage into a spoofing incident.
+            // Long-distance reacquisition still uses independent motion.
+            val old=gps
+            val near=old!=null && acceptedExternalReceiver &&
+                now-gpsTime in 0L..15000L &&
+                old.distanceTo(location)<=max(100.0,obd/3.6*(now-gpsTime)/1000.0+60.0)
+            if(!near)quarantineGps(now,"GM906BT: восстановление после потери сигнала")
         }
         // Compare with last trusted fix ONLY before quarantine. During
         // recovery that old anchor may be hours/kilometres stale and must
@@ -1686,13 +1710,14 @@ class NavService: Service(), LocationListener {
         // Speed disagreement during OBD-confirmed motion is an important
         // signal of spoofing/jamming (but not proof by itself).
         val fytMissingSpeed=BuildConfig.FYT7870_HEAD_UNIT && freshObd &&
-            FytGpsFailover.speedMissingWhileMoving(kmh,obd)
+            FytGpsFailover.speedMissingWhileMoving(kmh,obd,true)
         if(fytMissingSpeed){
             if(!State.dr && (autoEnabled || State.activeRouting))startDr(force=false)
             // A missing speed on a position-only GM906BT packet can still
             // supply validated soft position corrections, never primary GPS.
             if(kmh!=null || !external){
                 State.gpsText="GPS: скорость 0/неизвестна, OBD движется"
+                State.gpsSpeedKmh=null;State.gpsSpeedUpdatedElapsedMs=0L
                 gpsRecoveryCount=0
                 gpsRecoveryLast=0L
                 gpsRecoverySince=0L
@@ -1744,7 +1769,10 @@ class NavService: Service(), LocationListener {
                 val acceptable=max(65.0,
                     location.accuracy*1.8+State.driftMeters*1.5)
                     .coerceAtMost(220.0)
-                if(predicted.distanceTo(location)>acceptable) {
+                val closeToLast=external && acceptedExternalReceiver &&
+                    gps?.let{now-gpsTime in 0L..15000L &&
+                        it.distanceTo(location)<=max(75.0,obd/3.6*(now-gpsTime)/1000.0+45.0)}==true
+                if(predicted.distanceTo(location)>acceptable && !closeToLast) {
                     // The route odometer can accumulate >220m error during
                     // GNSS outage. Do NOT discard every returning satellite
                     // fix forever. Re-enter supervised recovery instead.
@@ -1754,7 +1782,7 @@ class NavService: Service(), LocationListener {
         }
         // Valid-looking fixes alone never release quarantine. First compare
         // multiple samples against the independent network/DR anchor.
-        val recoveringExternal=external && gpsQuarantined && kmh!=null && kmh>=3.0
+        val recoveringExternal=external && gpsQuarantined
         if(gpsQuarantined && !allowGpsRecovery(
                 location,kmh?:if(external && freshObd)obd else null,now)){
             State.gpsText=State.gpsSpoofStatus
@@ -1779,6 +1807,10 @@ class NavService: Service(), LocationListener {
         }
         gps=Location(acceptedPosition)
         gpsTime=now
+        if(BuildConfig.FYT7870_HEAD_UNIT){
+            State.gpsSpeedKmh=kmh?.takeIf{it in 0.0..180.0}
+            State.gpsSpeedUpdatedElapsedMs=if(State.gpsSpeedKmh!=null)now else 0L
+        }
         State.recentTrustedGps=State.NavFix(acceptedPosition.latitude,
             acceptedPosition.longitude,
             if(acceptedPosition.hasBearing())acceptedPosition.bearing.toDouble() else null,
@@ -1870,9 +1902,9 @@ class NavService: Service(), LocationListener {
             // On FYT GPS always has priority after repeated verified fixes,
             // including when the driver manually enabled OBD navigation.
             if((!manualMode || BuildConfig.FYT7870_HEAD_UNIT) &&
-                gpsRecoveryCount>=gpsReturnFixes &&
+                gpsRecoveryCount>=FytGpsFailover.returnSamples(BuildConfig.FYT7870_HEAD_UNIT) &&
                 gpsRecoverySince>0L &&
-                now-gpsRecoverySince>=gpsReturnStableMs &&
+                now-gpsRecoverySince>=FytGpsFailover.returnWindowMs(BuildConfig.FYT7870_HEAD_UNIT) &&
                 !gpsQuarantined && !fytMissingSpeed){
                 val source=if(BuildConfig.FYT7870_HEAD_UNIT)
                     (if(external)"GM906BT" else "внутренний GPS")

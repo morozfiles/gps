@@ -38,6 +38,17 @@ class NavigationSpeedSelectorTest {
         assertFalse(FytGpsFailover.shouldUseObd(0.0,0.0,3000))
         assertFalse(FytGpsFailover.shouldUseObd(null,null,3000))
     }
+    @Test fun fytStoppedAndCrawlingDoNotTriggerFalseFailover(){
+        for(obd in listOf(0.0,1.0,2.5)){
+            assertFalse(FytGpsFailover.shouldUseObd(0.0,obd,5000,true))
+            assertEquals(8000L,FytGpsFailover.timeoutMs(obd,true))
+            assertEquals(SpeedDisplay(0.0,"GPS"),NavigationSpeedSelector.choose(false,true,0.0,obd,true))
+        }
+        assertTrue(FytGpsFailover.shouldUseObd(0.0,3.0,0,true))
+        assertTrue(FytGpsFailover.shouldUseObd(30.0,30.0,2501,true))
+        assertEquals(3,FytGpsFailover.returnSamples(true))
+        assertEquals(2000L,FytGpsFailover.returnWindowMs(true))
+    }
     @Test fun stoppedVehicleDisplaysZero() {
         assertEquals(SpeedDisplay(0.0,"OBD"),
             NavigationSpeedSelector.choose(true,false,null,0.0))

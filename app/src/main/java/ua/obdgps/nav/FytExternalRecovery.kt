@@ -39,7 +39,7 @@ internal class FytExternalRecovery {
             if(gap<400)return Result(false,count,(old.at-first).coerceAtLeast(0),if(allObd)5000 else 12000,"ожидание новой точки")
             val metres=distance(old,f)
             val predicted=(old.speed+f.speed)/7.2*gap/1000.0
-            if(gap>3000||metres>predicted+max(25.0,min(65.0,(old.accuracy+f.accuracy)*1.2))){
+            if(gap>5000||metres>predicted+max(25.0,min(65.0,(old.accuracy+f.accuracy)*1.2))){
                 reset()
             }else {
                 travel+=metres;expected+=predicted
@@ -49,7 +49,7 @@ internal class FytExternalRecovery {
         previous=f;count++;allObd=allObd&&obdOk
         val elapsed=f.at-first
         val required=if(allObd)5000L else 12000L
-        val minSamples=if(allObd)5 else 9
+        val minSamples=if(allObd)3 else 5
         // Compare path length, not displacement from the old route/start.
         // Reject frozen coordinates and sequences moving much too quickly.
         val motionOk=expected>0 && travel>=max(5.0,expected*0.45) &&
