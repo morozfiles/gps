@@ -39,7 +39,8 @@ public final class StagMonitorService extends Service {
  private final ArrayBlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(16);
  private final FuelModel.Accumulator model=new FuelModel.Accumulator();
  private final TripFuel trip=new TripFuel();
- private final BarAverage bar=new BarAverage();
+ private final BarAverage bar=new BarAverage(),petrolBar=new BarAverage();
+ private double petrolRate=Double.NaN,gasRate=Double.NaN;
  // UI reset and service persistence share a lock. A frame already in flight
  // must never restore the erased totals from the previous period.
  static final Object BAR_LOCK=new Object();
@@ -53,6 +54,15 @@ public final class StagMonitorService extends Service {
     Double.longBitsToDouble(prefs.getLong("bar_distance",0)),coefficient);
   }
  }
+ static double savedPetrolAverage(SharedPreferences prefs,double multiplier){
+  synchronized(BAR_LOCK){
+   return BarAverage.mean(System.currentTimeMillis(),prefs.getLong("petrol_period_start",0),
+    prefs.getLong("petrol_block_count",0),
+    Double.longBitsToDouble(prefs.getLong("petrol_volume",0)),
+    Double.longBitsToDouble(prefs.getLong("petrol_distance",0)),
+    FuelModel.DEFAULT_COEFFICIENT*PetrolModel.multiplier(multiplier));
+  }
+ }
  private long barGeneration;
  static boolean resetAverage(SharedPreferences prefs){
   synchronized(BAR_LOCK){
@@ -62,7 +72,10 @@ public final class StagMonitorService extends Service {
     .putLong("bar_period_start",System.currentTimeMillis()).putLong("bar_block_count",0)
     .putLong("bar_volume",0).putLong("bar_distance",0)
     .putLong("bar_partial_volume",0).putLong("bar_partial_distance",0)
-    .putLong("bar_partial_ms",0).putLong("bar_idle_at",0).commit();
+    .putLong("bar_partial_ms",0).putLong("bar_idle_at",0)
+    .putLong("petrol_period_start",System.currentTimeMillis()).putLong("petrol_block_count",0)
+    .putLong("petrol_volume",0).putLong("petrol_distance",0)
+    .putLong("petrol_partial_volume",0).putLong("petrol_partial_distance",0).putLong("petrol_partial_ms",0).commit();
   }
  }
  // Called with BAR_LOCK held, before any mutation or publication.
@@ -70,6 +83,7 @@ public final class StagMonitorService extends Service {
   long generation=prefs.getLong("bar_reset_generation",0);
   if(generation!=barGeneration){
    bar.reset(prefs.getLong("bar_period_start",0));
+   petrolBar.reset(prefs.getLong("petrol_period_start",0));
    barGeneration=generation;
   }
  }
@@ -102,6 +116,7 @@ public final class StagMonitorService extends Service {
    barGeneration=prefs.getLong("bar_reset_generation",0);
    if(prefs.getInt("bar_calc_version",0)==BarAverage.VERSION)
     bar.restore(prefs.getLong("bar_period_start",0),prefs.getLong("bar_block_count",0),saved("bar_volume"),saved("bar_distance"),saved("bar_partial_volume"),saved("bar_partial_distance"),saved("bar_partial_ms"));
+   petrolBar.restore(prefs.getLong("petrol_period_start",0),prefs.getLong("petrol_block_count",0),saved("petrol_volume"),saved("petrol_distance"),saved("petrol_partial_volume"),saved("petrol_partial_distance"),saved("petrol_partial_ms"));
   }
   latest=prefs.getString("stag_latest","");
   if(intent!=null&&intent.getBooleanExtra("boot",false))bootReadyAt=SystemClock.elapsedRealtime()+12000;
@@ -128,12 +143,18 @@ public final class StagMonitorService extends Service {
   synchronized(BAR_LOCK){
   syncBarReset();
   FuelModel.Total t=model.total;
-  if(!fresh)bar.breakContinuity();
-  bar.expire(System.currentTimeMillis());
+  if(!fresh){bar.breakContinuity();petrolBar.breakContinuity();}
+  bar.expire(System.currentTimeMillis());petrolBar.expire(System.currentTimeMillis());
   SharedPreferences.Editor e=prefs.edit().putInt("gc_model",1).putString("stag_state",state).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
    .putLong("stag_exposure",Double.doubleToLongBits(t.exposure)).putLong("stag_seconds",Double.doubleToLongBits(t.seconds)).putLong("stag_gaps",Double.doubleToLongBits(t.gapSeconds)).putLong("stag_gas_seconds",Double.doubleToLongBits(t.gasSeconds))
    .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest)
    .putInt("bar_calc_version",BarAverage.VERSION).putLong("bar_period_start",bar.start).putLong("bar_block_count",bar.count).putLong("bar_volume",Double.doubleToLongBits(bar.litres)).putLong("bar_distance",Double.doubleToLongBits(bar.metres)).putLong("bar_partial_volume",Double.doubleToLongBits(bar.partLitres)).putLong("bar_partial_distance",Double.doubleToLongBits(bar.partMetres)).putLong("bar_partial_ms",Double.doubleToLongBits(bar.partMs)).putLong("bar_idle_at",fresh&&bar.hourly(lastFrame)?lastFrame:0);
+  e.putLong("gas_display_rate",Double.doubleToLongBits(fresh?gasRate:Double.NaN))
+   .putLong("petrol_live_lph",Double.doubleToLongBits(fresh?petrolRate:Double.NaN))
+   .putLong("petrol_period_start",petrolBar.start).putLong("petrol_block_count",petrolBar.count)
+   .putLong("petrol_volume",Double.doubleToLongBits(petrolBar.litres)).putLong("petrol_distance",Double.doubleToLongBits(petrolBar.metres))
+   .putLong("petrol_partial_volume",Double.doubleToLongBits(petrolBar.partLitres)).putLong("petrol_partial_distance",Double.doubleToLongBits(petrolBar.partMetres))
+   .putLong("petrol_partial_ms",Double.doubleToLongBits(petrolBar.partMs));
   long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
   }
  }
@@ -203,7 +224,7 @@ public final class StagMonitorService extends Service {
    while(!stop){
     guard();if(ResumePolicy.slept(sessionClock,sleepClock()))throw new InterruptedIOException("Пробуждение магнитолы");send(control,"LIVE");byte[] bytes=response(0x94,109,8000);
     String hex=StagFrames.hex(bytes);Decoder.Sample s=Decoder.frame(hex);
-    lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);model.add(s,now);
+    lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);gasRate=PetrolModel.gasRate(s);petrolRate=PetrolModel.referenceLph(s);model.add(s,now);
     // Read speed, timestamp and distance from one atomic preferences snapshot.
     Map<String,?> snapshot=prefs.getAll();
     Object speedValue=snapshot.get("obd_speed"),atValue=snapshot.get("obd_at");
@@ -216,7 +237,9 @@ public final class StagMonitorService extends Service {
     int source=sourceValue instanceof Integer?(Integer)sourceValue:0;
     synchronized(BAR_LOCK){
      syncBarReset();
-     bar.accept(System.currentTimeMillis(),lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,rate),speed,obd,source,gaps,odometer,s.mode);
+     long wall=System.currentTimeMillis();
+     bar.accept(wall,lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),speed,obd,source,gaps,odometer,s.mode);
+     petrolBar.accept(wall,lastFrame,petrolRate,speed,obd,source,gaps,odometer,s.mode);
     }
     trip.add(now,rate,s.mode,odometer,gaps,obd);
     latest=(s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);

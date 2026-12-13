@@ -57,7 +57,7 @@ public final class FuelBarService extends AccessibilityService {
    mean=StagMonitorService.savedAverage(prefs,c);
    idle=fresh&&OverlayText.fresh(now,prefs.getLong("bar_idle_at",0),3000);
   }
-  double lph=fresh?FuelModel.lph(c,number("stag_rate",Double.NaN)):Double.NaN;
+  double lph=fresh?FuelModel.lph(c,number("gas_display_rate",Double.NaN)):Double.NaN;
   double speed=ObdMonitorService.active&&OverlayText.fresh(now,prefs.getLong("obd_at",0),3500)?number("obd_speed",Double.NaN):Double.NaN;
   String text=OverlayText.accumulated(lph,speed,mean,idle);
   Rect bounds=wm.getMaximumWindowMetrics().getBounds();
