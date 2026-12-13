@@ -63,7 +63,10 @@ public final class StagMonitorService extends Service {
   if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
   if(active)return START_STICKY;
   restoreTotals();
-  bar.restore(prefs.getLong("bar_period_start",0),prefs.getLong("bar_block_count",0),saved("bar_block_sum"),saved("bar_partial_area"),saved("bar_partial_ms"));
+  // Legacy 30s arithmetic averages cannot be converted to total litres/km.
+  // Start a fresh bar period once on upgrade; keep all main trip totals.
+  if(prefs.getInt("bar_calc_version",0)==BarAverage.VERSION)
+   bar.restore(prefs.getLong("bar_period_start",0),prefs.getLong("bar_block_count",0),saved("bar_volume"),saved("bar_distance"),saved("bar_partial_volume"),saved("bar_partial_distance"),saved("bar_partial_ms"));
   latest=prefs.getString("stag_latest","");
   if(intent!=null&&intent.getBooleanExtra("boot",false))bootReadyAt=SystemClock.elapsedRealtime()+12000;
   prefs.edit().remove("stag_at").remove("stag_rate").commit();
@@ -92,7 +95,7 @@ public final class StagMonitorService extends Service {
   SharedPreferences.Editor e=prefs.edit().putInt("gc_model",1).putString("stag_state",state).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
    .putLong("stag_exposure",Double.doubleToLongBits(t.exposure)).putLong("stag_seconds",Double.doubleToLongBits(t.seconds)).putLong("stag_gaps",Double.doubleToLongBits(t.gapSeconds)).putLong("stag_gas_seconds",Double.doubleToLongBits(t.gasSeconds))
    .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest)
-   .putLong("bar_period_start",bar.start).putLong("bar_block_count",bar.count).putLong("bar_block_sum",Double.doubleToLongBits(bar.sum)).putLong("bar_partial_area",Double.doubleToLongBits(bar.partArea)).putLong("bar_partial_ms",Double.doubleToLongBits(bar.partMs)).putLong("bar_idle_at",fresh&&bar.hourly(lastFrame)?lastFrame:0);
+   .putInt("bar_calc_version",BarAverage.VERSION).putLong("bar_period_start",bar.start).putLong("bar_block_count",bar.count).putLong("bar_volume",Double.doubleToLongBits(bar.litres)).putLong("bar_distance",Double.doubleToLongBits(bar.metres)).putLong("bar_partial_volume",Double.doubleToLongBits(bar.partLitres)).putLong("bar_partial_distance",Double.doubleToLongBits(bar.partMetres)).putLong("bar_partial_ms",Double.doubleToLongBits(bar.partMs)).putLong("bar_idle_at",fresh&&bar.hourly(lastFrame)?lastFrame:0);
   long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
  }
  private void supervise(){
@@ -162,11 +165,18 @@ public final class StagMonitorService extends Service {
     guard();if(ResumePolicy.slept(sessionClock,sleepClock()))throw new InterruptedIOException("Пробуждение магнитолы");send(control,"LIVE");byte[] bytes=response(0x94,109,8000);
     String hex=StagFrames.hex(bytes);Decoder.Sample s=Decoder.frame(hex);
     lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);model.add(s,now);
-    double speed=Double.longBitsToDouble(prefs.getLong("obd_speed",Double.doubleToLongBits(Double.NaN)));
-    long speedAt=prefs.getLong("obd_at",0),age=lastFrame-speedAt;
+    // Read speed, timestamp and distance from one atomic preferences snapshot.
+    Map<String,?> snapshot=prefs.getAll();
+    Object speedValue=snapshot.get("obd_speed"),atValue=snapshot.get("obd_at");
+    double speed=Double.longBitsToDouble(speedValue instanceof Long?(Long)speedValue:Double.doubleToLongBits(Double.NaN));
+    long speedAt=atValue instanceof Long?(Long)atValue:0L,age=lastFrame-speedAt;
     boolean obd=ObdMonitorService.active&&speedAt>0&&age>=0&&age<=3500&&Double.isFinite(speed)&&speed>=0&&speed<=180;
-    bar.accept(System.currentTimeMillis(),lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,rate),speed,obd,prefs.getInt("speed_source",0),prefs.getLong("obd_gaps",0));
-    trip.add(now,rate,s.mode,Double.longBitsToDouble(prefs.getLong("obd_m",0)),prefs.getLong("obd_gaps",0),obd);
+    Object distanceValue=snapshot.get("obd_m"),gapsValue=snapshot.get("obd_gaps"),sourceValue=snapshot.get("speed_source");
+    double odometer=Double.longBitsToDouble(distanceValue instanceof Long?(Long)distanceValue:0L);
+    long gaps=gapsValue instanceof Long?(Long)gapsValue:0L;
+    int source=sourceValue instanceof Integer?(Integer)sourceValue:0;
+    bar.accept(System.currentTimeMillis(),lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,rate),speed,obd,source,gaps,odometer,s.mode);
+    trip.add(now,rate,s.mode,odometer,gaps,obd);
     latest=(s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
     byte[] line=("LIVE_OK "+model.total.frames+" uptime="+String.format(Locale.ROOT,"%.3f",now)+"\nFRAME cmd=94 len=109 CHECKSUM_OK hex="+hex+"\n").getBytes(StandardCharsets.UTF_8);
     if(logBytes+line.length>3500000){journal.close();journal=openFileOutput(JOURNAL,MODE_PRIVATE);logBytes=0;}

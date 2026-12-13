@@ -23,6 +23,10 @@ public final class StreamTripTest{
  eq(t.exposure,400);eq(t.metres,80);eq(t.uncovered,6);
  if(!Double.isNaN(t.average(0.001)))throw new AssertionError("short trip");
  t.add(12,100,10,320,1,true);eq(t.average(0.001),500);
- System.out.println("PASS: 48 real fragmented frames, corrupted checksum, paired trip intervals, gap handling");
+ // Main trip average already integrates fuel while the odometer is stationary.
+ TripFuel idle=new TripFuel();idle.add(1,100,10,0,0,true);idle.add(4,100,10,100,0,true);
+ double before=idle.average(0.001);idle.add(7,100,10,100,0,true);
+ eq(idle.average(0.001),before*2);
+ System.out.println("PASS: 48 real fragmented frames, corrupted checksum, paired trip intervals, gap handling, idle fuel");
  }
 }
