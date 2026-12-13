@@ -8,6 +8,14 @@ final class ResumePolicy {
  // Permit one same-target, read-only probe per wake after a cooldown, never
  // bypass a live/unknown local bridge, a foreign lock or a firmware mismatch.
  static boolean mayProbe(boolean localExit,String release,String reason,boolean used){return !used&&localExit&&"TARGET_RELEASE_UNVERIFIED".equals(release)&&reason.contains("Нет ответа STAG")&&!reason.contains("SESSION_LOCKED")&&!reason.contains("DIFFERENT_BLINK")&&!reason.contains("LOCAL_LOCK_REMOVE_FAILED");}
+ // SESSION_LOCKED is an admission refusal before opening the socket.
+ // Rechecking the existing exclusive guard is safe only after the local
+ // attempted bridge has exited and no unverified target release exists.
+ // Never remove the lock, bypass the guard or reset the Bluetooth service.
+ static boolean mayRecheckLock(boolean localExit,String release,String reason){
+  return localExit&&"".equals(release)&&reason.contains("SESSION_LOCKED")
+    &&!reason.contains("DIFFERENT_BLINK")&&!reason.contains("LOCAL_LOCK_REMOVE_FAILED");
+ }
  static boolean shouldRun(boolean requested,boolean interactive){return requested&&interactive;}
  static boolean slept(long before,long after){return before>=0&&after-before>=1500;}
  static long delay(int failures){return Math.min(30000L,2000L*(1L<<Math.min(4,Math.max(0,failures))));}

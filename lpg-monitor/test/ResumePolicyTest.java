@@ -17,6 +17,12 @@ public final class ResumePolicyTest{
   check(!ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG SESSION_LOCKED",false));
   check(!ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG DIFFERENT_BLINK",false));
   check(!ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG LOCAL_LOCK_REMOVE_FAILED",false));
+  for(int attempt=0;attempt<100;attempt++)check(ResumePolicy.mayRecheckLock(true,"","SESSION_LOCKED"));
+  check(!ResumePolicy.mayRecheckLock(false,"","SESSION_LOCKED"));
+  check(!ResumePolicy.mayRecheckLock(true,"TARGET_RELEASE_UNVERIFIED","SESSION_LOCKED"));
+  check(!ResumePolicy.mayRecheckLock(true,"","SESSION_LOCKED DIFFERENT_BLINK"));
+  check(!ResumePolicy.mayRecheckLock(true,"","SESSION_LOCKED LOCAL_LOCK_REMOVE_FAILED"));
+  check(!ResumePolicy.mayRecheckLock(true,"","NO_GOC_SOCKET"));
   check(ResumePolicy.WAKE_SETTLE_MS==8000&&ResumePolicy.COOLDOWN_MS==60000&&ResumePolicy.CLEANUP_WAKE_MS==25000);
   TripFuel t=new TripFuel();t.add(1,100,10,0,0,true);t.add(2,100,10,10,0,true);t.discontinuity();t.add(3,100,10,30,0,true);
   check(t.metres==10&&t.exposure==100&&t.uncovered==1);

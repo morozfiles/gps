@@ -119,7 +119,7 @@ public final class StagMonitorService extends Service {
  private String stopReason="Остановлено пользователем";
  private Set<String> usb(){try{UsbManager m=getSystemService(UsbManager.class);if(m==null)return null;Set<String> a=new HashSet<>();for(UsbDevice d:m.getDeviceList().values())a.add(d.getDeviceName()+":"+d.getVendorId()+":"+d.getProductId());return a;}catch(Exception e){return null;}}
  private void guard()throws IOException{
-  if(stop)throw new InterruptedIOException("STOP");
+  if(stop||!prefs.getBoolean("resume_requested",false))throw new InterruptedIOException("STOP");
   if(!interactive()||wakeGeneration!=sessionGeneration)throw new InterruptedIOException("Сон/пробуждение магнитолы");
   Set<String> current=usb();
   if(initialUsb==null||current==null||!current.containsAll(initialUsb))throw new IOException("USB изменился — STAG остановлен");
@@ -203,13 +203,14 @@ public final class StagMonitorService extends Service {
      if(awake){if(wasAsleep||ResumePolicy.slept(clock,currentClock))finishJourneyOnSleep();bootReadyAt=SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS;publish("Пробуждение • ожидаем готовность Bluetooth",false);}
     }
     clock=currentClock;wasAsleep=!awake;
-    if(!ResumePolicy.shouldRun(!stop,awake)){publish("Сон магнитолы • чтение приостановлено",false);Thread.sleep(1000);continue;}
+    if(!ResumePolicy.shouldRun(!stop&&prefs.getBoolean("resume_requested",false),awake)){publish("Сон магнитолы • чтение приостановлено",false);Thread.sleep(1000);continue;}
     if(SystemClock.elapsedRealtime()<bootReadyAt){Thread.sleep(500);continue;}
     if(blocked){Thread.sleep(1000);continue;}
     if(SystemClock.elapsedRealtime()<retryAt){Thread.sleep(500);continue;}
     if(failures>=ResumePolicy.MAX_FAILURES)failures=0;
     ready=false;broken=false;bridgeStatus="";queue.clear();lastFrame=0;rate=Double.NaN;stopReason="";
     long before=sleepClock(),beforeWake=wakeGeneration;
+    if(stop||!prefs.getBoolean("resume_requested",false))break;
     sessionGeneration=beforeWake;sessionRunning=true;
     publish(failures==0?"Восстановление STAG":"Повтор подключения STAG",false);
     int framesBefore=model.total.frames;
@@ -220,7 +221,12 @@ public final class StagMonitorService extends Service {
     if(model.total.frames>framesBefore){failures=0;probeUsed=false;}
     failures++;
     if(!interactive()||wakeGeneration!=beforeWake||ResumePolicy.slept(before,sleepClock())){wasAsleep=true;continue;}
-    if(blocked&&ResumePolicy.mayProbe(localExitVerified,releaseState,stopReason,probeUsed)){
+    if(blocked&&ResumePolicy.mayRecheckLock(localExitVerified,releaseState,stopReason)){
+     // The next attempt must pass the original mkdir / identity checks.
+     // A foreign/stale lock is never removed or bypassed.
+     blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;
+     publish("STAG • предыдущий сеанс занят (SESSION_LOCKED) • проверка через 60 с",false);
+    }else if(blocked&&ResumePolicy.mayProbe(localExitVerified,releaseState,stopReason,probeUsed)){
      probeUsed=true;blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;
      publish(stopReason+" • локальный канал закрыт; одна проверка Novacar через 60 с",false);
     }else if(ResumePolicy.retry(failures,blocked)){
