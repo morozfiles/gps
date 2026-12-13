@@ -39,4 +39,7 @@ final class TripCost {
   return started&&valid(gas)&&valid(petrol)&&price(gp)&&price(pp)?gas*gp+petrol*pp:Double.NaN;
  }
  static String display(double cost){return valid(cost)?String.format(java.util.Locale.ROOT,"≈%.0f грн",cost):"— грн";}
+ static String overlay(String fuel,boolean showCost,double cost){
+  return showCost?fuel+"    "+display(cost):fuel;
+ }
 }

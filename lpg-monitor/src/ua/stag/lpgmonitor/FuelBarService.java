@@ -18,6 +18,7 @@ import android.widget.TextView;
 /** Opt-in, display-only overlay. No screen contents, input, or accessibility events are read. */
 public final class FuelBarService extends AccessibilityService {
  static volatile boolean connected;
+ static final String SHOW_COST="bar_show_trip_cost";
  private final Handler handler=new Handler(Looper.getMainLooper());
  private WindowManager wm;
  private TextView view;
@@ -59,7 +60,9 @@ public final class FuelBarService extends AccessibilityService {
   }
   double lph=fresh?FuelModel.lph(c,number("gas_display_rate",Double.NaN)):Double.NaN;
   double speed=ObdMonitorService.active&&OverlayText.fresh(now,prefs.getLong("obd_at",0),3500)?number("obd_speed",Double.NaN):Double.NaN;
-  String text=OverlayText.accumulated(lph,speed,mean,idle)+"    "+TripCost.display(StagMonitorService.savedJourneyCost(prefs));
+  boolean showCost=prefs.getBoolean(SHOW_COST,false);
+  String text=TripCost.overlay(OverlayText.accumulated(lph,speed,mean,idle),showCost,
+   showCost?StagMonitorService.savedJourneyCost(prefs):Double.NaN);
   Rect bounds=wm.getMaximumWindowMetrics().getBounds();
   int w=bounds.width(),h=bounds.height();
   if(w<=0||h<=0){remove();return;}

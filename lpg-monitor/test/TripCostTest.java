@@ -18,6 +18,10 @@ public final class TripCostTest{
   t.gap();t.accept(9000000,800,1,0,1.2,60,80);eq(t.petrol,before);check(t.partial);
   t.finish();check(!t.running);
   check(TripCost.display(Double.NaN).equals("— грн"));
+  check(TripCost.overlay("12.4 л/100 км",false,85).equals("12.4 л/100 км"));
+  check(TripCost.overlay("12.4 л/100 км",true,85).equals("12.4 л/100 км    ≈85 грн"));
+  check(TripCost.overlay("1.2 л/ч",false,85).equals("1.2 л/ч"));
+  check(TripCost.overlay("1.2 л/ч",true,Double.NaN).equals("1.2 л/ч    — грн"));
   System.out.println("PASS: KLO labels, independent engine-cycle totals, idle fuel, price snapshot, restart and gaps");
  }
 }
