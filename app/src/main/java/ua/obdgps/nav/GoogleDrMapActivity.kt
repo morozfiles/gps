@@ -136,6 +136,8 @@ class GoogleDrMapActivity:Activity() {
     private var motionForecastAllowed=false
     private var motionFrameMs=0L
     private var motionCameraMs=0L
+    private val fytArrowTurn=SmoothCameraMath.BearingFollower()
+    private val fytCameraTurn=SmoothCameraMath.BearingFollower()
     private var motionRoute:RoutingEngine.Route?=null
     private var motionRouteLengths=DoubleArray(0)
     private var motionRouteBends=emptyList<RouteTurnMatcher.Bend>()
@@ -1711,6 +1713,7 @@ class GoogleDrMapActivity:Activity() {
         cameraDesired=null
         motionFrameMs=0L
         motionCameraMs=0L
+        fytArrowTurn.reset();fytCameraTurn.reset()
     }
 
     /**
@@ -1747,8 +1750,11 @@ class GoogleDrMapActivity:Activity() {
             val current=RouteDisplayGeometry.projectNear(r.points,RoutingEngine.Point(
                 marker.position.latitude,marker.position.longitude),
                 motionTargetAlong!!,35.0,25.0,null,motionRouteLengths)
-            motionVisualAlong=current?.takeIf{it.lateralMeters<=13.0}
-                ?.alongMeters?:motionTargetAlong
+            // Do not jump directly to the projected target when the marker
+            // is off the road or has just changed route. Blend until near it.
+            motionVisualAlong=if(BuildConfig.FYT7870_HEAD_UNIT)
+                current?.takeIf{it.lateralMeters<=2.5}?.alongMeters
+                else current?.takeIf{it.lateralMeters<=13.0}?.alongMeters?:motionTargetAlong
         }
         // The UI polls ~350 ms while GNSS may publish ~1 Hz. The same fix
         // must not restart dead-reckoned visual motion every poll: that
@@ -1799,7 +1805,10 @@ class GoogleDrMapActivity:Activity() {
         val dt=((now-motionFrameMs).coerceIn(0L,100L))/1000.0
         if(dt<0.008)return
         motionFrameMs=now
-        val ageSeconds=((now-motionTargetMs)/1000.0).coerceIn(0.0,0.48)
+        // FYT already has a latency-compensated marker target. Limit
+        // additional extrapolation to reduce forward/backward corrections.
+        val ageSeconds=((now-motionTargetMs)/1000.0).coerceIn(0.0,
+            if(BuildConfig.FYT7870_HEAD_UNIT)0.25 else 0.48)
         val extra=if(motionForecastAllowed)
             motionSpeedKmh/3.6*ageSeconds else 0.0
         val route=motionRoute
@@ -1843,7 +1852,7 @@ class GoogleDrMapActivity:Activity() {
         val current=RoutingEngine.Point(marker.position.latitude,
             marker.position.longitude)
         val apart=RoutingEngine.meters(current,desired)
-        val alpha=ContinuousMarkerMath.followFactor(dt)
+        val alpha=ContinuousMarkerMath.followFactor(dt,BuildConfig.FYT7870_HEAD_UNIT)
         val blended=when{
             !apart.isFinite() || apart>230.0 -> desired
             route!=null && predictedAlong!=null && motionVisualAlong!=null &&
@@ -1861,15 +1870,22 @@ class GoogleDrMapActivity:Activity() {
         if(RoutingEngine.meters(current,blended)>0.035)
             marker.position=LatLng(blended.lat,blended.lon)
         if(apart>230.0)motionVisualAlong=predictedAlong
+        else if(BuildConfig.FYT7870_HEAD_UNIT && route!=null && predictedAlong!=null &&
+            motionVisualAlong!=null && abs(predictedAlong-motionVisualAlong!!)>=65.0)
+            motionVisualAlong=null
         val deltaGyro=if(State.gyroCalibrated &&
-            now-State.gyroSampleMs in 0L..850L)
+            now-State.gyroSampleMs in 0L..850L &&
+            (!BuildConfig.FYT7870_HEAD_UNIT || (motionSpeedKmh>2.5 &&
+                abs(State.yawDegPerSec)>3.0)))
             (State.gyroCumulativeYawDeg-motionTargetGyroYaw)
-                .coerceIn(-20.0,20.0) else 0.0
+                .coerceIn(if(BuildConfig.FYT7870_HEAD_UNIT)-10.0 else -20.0,
+                    if(BuildConfig.FYT7870_HEAD_UNIT)10.0 else 20.0) else 0.0
         val heading=(motionTargetBearing.toDouble()+deltaGyro+360.0)%360.0
         // Smooth angular velocity per rendered frame, not one coarse
         // heading jump per location packet. Prevent compass zigzags.
-        val newArrowAngle=SmoothCameraMath.bearing(
-            marker.rotation.toDouble(),heading,dt,0.14,240.0)
+        val newArrowAngle=if(BuildConfig.FYT7870_HEAD_UNIT)
+            fytArrowTurn.step(marker.rotation.toDouble(),heading,dt,0.26,95.0,300.0)
+            else SmoothCameraMath.bearing(marker.rotation.toDouble(),heading,dt,0.14,240.0)
         if(abs(ContinuousMarkerMath.angleDelta(
                 marker.rotation.toDouble(),newArrowAngle))>0.04)
             marker.rotation=newArrowAngle.toFloat()
@@ -1884,7 +1900,8 @@ class GoogleDrMapActivity:Activity() {
             val wanted=cameraDesired
             if(google!=null && wanted!=null){
                 val currentCamera=google.cameraPosition
-                val camAlpha=SmoothCameraMath.alpha(cameraDt,0.17)
+                val camAlpha=SmoothCameraMath.alpha(cameraDt,
+                    if(BuildConfig.FYT7870_HEAD_UNIT)0.36 else 0.17)
                 val pinned=BuildConfig.FYT7870_HEAD_UNIT &&
                     widescreen && mapView.height>0 &&
                     fytNoticeBanner?.visibility==View.VISIBLE
@@ -1898,8 +1915,8 @@ class GoogleDrMapActivity:Activity() {
                         noticeTop,dp(50))
                     val projection=google.projection
                     val actualPixel=projection.toScreenLocation(marker.position)
-                    if(abs(actualPixel.x-mapView.width/2)<=2 &&
-                        abs(actualPixel.y-y)<=2)
+                    if(abs(actualPixel.x-mapView.width/2)<=5 &&
+                        abs(actualPixel.y-y)<=5)
                         RoutingEngine.Point(currentCamera.target.latitude,
                             currentCamera.target.longitude)
                     else {
@@ -1913,23 +1930,27 @@ class GoogleDrMapActivity:Activity() {
                     }
                 }else if(route!=null && predictedAlong!=null)
                     RouteTurnMatcher.positionAt(route.points,motionRouteLengths,
-                        predictedAlong+NavigationCameraMath.lookAheadMeters(
-                            latestSpeedKmh))
+                        (if(BuildConfig.FYT7870_HEAD_UNIT)
+                            motionVisualAlong?:predictedAlong else predictedAlong)+
+                            NavigationCameraMath.lookAheadMeters(latestSpeedKmh))
                 else RoutingEngine.Point(wanted.target.latitude,
                     wanted.target.longitude)
                 val adjustedCenter=if(pinned)center else RoutingEngine.Point(
                     SmoothCameraMath.value(currentCamera.target.latitude,
-                        center.lat,cameraDt,0.18),
+                        center.lat,cameraDt,if(BuildConfig.FYT7870_HEAD_UNIT)0.32 else 0.18),
                     SmoothCameraMath.value(currentCamera.target.longitude,
-                        center.lon,cameraDt,0.18))
+                        center.lon,cameraDt,if(BuildConfig.FYT7870_HEAD_UNIT)0.32 else 0.18))
                 // The car arrow integrates the latest gyro/GPS turn every
                 // animation frame; rotating toward that angle eliminates
                 // the second, coarse 350-ms heading stream.
                 val cameraBearing=if((latestSpeedKmh?:0.0)>=2.5)
                     marker.rotation.toDouble()
                     else currentCamera.bearing.toDouble()
-                val newBearing=SmoothCameraMath.bearing(
-                    currentCamera.bearing.toDouble(),cameraBearing,
+                val newBearing=if(BuildConfig.FYT7870_HEAD_UNIT){
+                    if((latestSpeedKmh?:0.0)<2.5){fytCameraTurn.reset();currentCamera.bearing.toDouble()}
+                    else fytCameraTurn.step(currentCamera.bearing.toDouble(),cameraBearing,
+                        cameraDt,0.34,75.0,220.0)
+                }else SmoothCameraMath.bearing(currentCamera.bearing.toDouble(),cameraBearing,
                     cameraDt,0.18,205.0)
                 val newZoom=SmoothCameraMath.value(
                     currentCamera.zoom.toDouble(),wanted.zoom.toDouble(),
@@ -2521,8 +2542,11 @@ class GoogleDrMapActivity:Activity() {
                             .nearestShapeIndex.coerceIn(0,it.size-2)
                         routeBearing(it[idx],it[idx+1])
                     }
-                displayHeading=NavigationCameraMath.smoothBearing(displayHeading,
-                    if((latestSpeedKmh?:0.0)>=2.0)heading else null,65.0)
+                displayHeading=(if(BuildConfig.FYT7870_HEAD_UNIT && active)
+                    SmoothCameraMath.stableHeading(displayHeading,
+                        if((latestSpeedKmh?:0.0)>=2.5)heading else null)
+                    else NavigationCameraMath.smoothBearing(displayHeading,
+                        if((latestSpeedKmh?:0.0)>=2.0)heading else null,65.0))
                     ?:NavigationCameraMath.normalizeBearing(heading?:0.0)
                 if(car==null){
                     car=map?.addMarker(MarkerOptions().position(p)

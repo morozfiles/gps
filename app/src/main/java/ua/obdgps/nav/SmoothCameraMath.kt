@@ -34,6 +34,35 @@ internal object SmoothCameraMath {
         return normalize(current+limited.coerceIn(-limit,limit))
     }
 
+    /** Ignore tiny changes in course without quantizing genuine turns.
+     * Compare against the last accepted target, so gradual curves accumulate. */
+    fun stableHeading(previous:Double?,observed:Double?,deadband:Double=2.5):Double? {
+        if(observed==null || !observed.isFinite())return previous
+        if(previous==null || !previous.isFinite())return normalize(observed)
+        return if(abs(ContinuousMarkerMath.angleDelta(previous,observed))<deadband)
+            previous else normalize(observed)
+    }
+
+    /** Display-only angular velocity with bounded acceleration and braking. */
+    class BearingFollower {
+        private var velocity=0.0
+        fun reset(){velocity=0.0}
+        fun step(current:Double,target:Double,dtSeconds:Double,
+                 response:Double,maxRate:Double,acceleration:Double):Double {
+            if(!current.isFinite() || !target.isFinite() || !dtSeconds.isFinite() ||
+                dtSeconds<=0.0)return current
+            val dt=dtSeconds.coerceAtMost(0.10)
+            val error=ContinuousMarkerMath.angleDelta(current,target)
+            if(abs(error)<0.35 && abs(velocity)<2.0){reset();return normalize(current)}
+            val desired=sign(error)*minOf(abs(error)/response,
+                maxRate,sqrt(2.0*acceleration*abs(error)))
+            velocity+=(desired-velocity).coerceIn(-acceleration*dt,acceleration*dt)
+            var delta=velocity*dt
+            if(delta*error>0.0 && abs(delta)>=abs(error)){delta=error;reset()}
+            return normalize(current+delta)
+        }
+    }
+
     fun normalize(value:Double):Double=((value%360.0)+360.0)%360.0
 
     fun hasVisibleChange(meters:Double,rotationDegrees:Double,

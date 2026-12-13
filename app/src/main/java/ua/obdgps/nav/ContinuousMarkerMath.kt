@@ -16,9 +16,9 @@ internal object ContinuousMarkerMath {
         val lon=p.lon+meters*sin(radians)/(111195.0*safeCos)
         return RoutingEngine.Point(lat,lon)
     }
-    fun followFactor(frameSeconds:Double):Double {
+    fun followFactor(frameSeconds:Double,fyt:Boolean=false):Double {
         if(!frameSeconds.isFinite()||frameSeconds<=0)return 0.0
-        return (1.0-exp(-frameSeconds.coerceAtMost(0.1)/0.082))
+        return (1.0-exp(-frameSeconds.coerceAtMost(0.1)/(if(fyt)0.22 else 0.082)))
             .coerceIn(0.0,1.0)
     }
     fun angleDelta(from:Double,to:Double):Double =

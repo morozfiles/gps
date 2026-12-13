@@ -19,6 +19,13 @@ class ContinuousMarkerMathTest {
         val predicted=ContinuousMarkerMath.forward(p,90.0,180.0,10.0)
         assertTrue(RoutingEngine.meters(p,predicted)<25.0)
     }
+    @Test fun fytPositionUsesSofterFrameResponse(){
+        assertTrue(ContinuousMarkerMath.followFactor(0.033,true)<
+            ContinuousMarkerMath.followFactor(0.033))
+        var x=0.0
+        repeat(30){x+=(10.0-x)*ContinuousMarkerMath.followFactor(0.033,true)}
+        assertTrue(x in 9.8..10.0)
+    }
     @Test fun smoothingAndRotationDoNotJumpAtNorth(){
         assertTrue(ContinuousMarkerMath.followFactor(0.033)>0.0)
         assertTrue(ContinuousMarkerMath.followFactor(0.033)<0.5)
