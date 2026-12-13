@@ -13,7 +13,7 @@ import org.json.*;
 public final class MainActivity extends Activity {
  private android.content.SharedPreferences prefs;
  private LinearLayout root,details;
- private TextView mean,instant,petrolMean,petrolInstant,status,telemetry,calStatus,history;
+ private TextView mean,instant,petrolMean,petrolInstant,status,journeyLabel,priceLabel,telemetry,calStatus,history;
  private EditText km,litres,reference,sessionLitres,petrolFactor;
  private Button connect,stop;
  private boolean visible;
@@ -32,12 +32,14 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.33",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.34",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
   petrolInstant=tile(petrolDash,"БЕНЗИН • МГНОВЕННЫЙ (≈)");petrolMean=tile(petrolDash,"БЕНЗИН • СРЕДНИЙ (≈)");
   petrolInstant.setTextColor(0xffffc56a);petrolMean.setTextColor(0xffffc56a);
+  journeyLabel=label(root,"Стоимость поездки: — грн",24);journeyLabel.setTextColor(GREEN);
+  priceLabel=label(root,"",14);
   status=label(root,"Соединения выключены",17);
   LinearLayout buttons=new LinearLayout(this);buttons.setOrientation(0);root.addView(buttons);
   connect=new Button(this);connect.setText("Подключить");buttons.addView(connect,new LinearLayout.LayoutParams(0,-2,1));connect.setOnClickListener(v->choose());
@@ -102,7 +104,7 @@ public final class MainActivity extends Activity {
   label(details,"Верхняя пара — газ, нижняя — расчётный бензин. Слева мгновенные л/ч, справа средние л/100 км на весь учтённый пробег (48 часов, включая стоянку). В трее только газ. Бензин начинает накапливаться после обновления; сброс очищает оба периода. При отсутствии свежих данных мгновенные значения скрываются, средние сохраняются до истечения периода.",14);
   refresh();
  }
- @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);restoreRequested();}
+ @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);KloPrices.refresh(prefs);restoreRequested();}
  @Override protected void onStop(){visible=false;ui.removeCallbacks(refreshTask);if(obdPicker!=null){obdPicker.close();obdPicker=null;}super.onStop();}
  private void openGateway(boolean start){
   if(ObdMonitorService.active||StagMonitorService.active){toast("Сначала отключите всё");return;}
@@ -203,6 +205,13 @@ public final class MainActivity extends Activity {
   double petrolK=PetrolModel.multiplier(num("petrol_factor",1));
   petrolInstant.setText(OverlayText.hourly(fresh?num("petrol_live_lph",Double.NaN)*petrolK:Double.NaN));
   petrolMean.setText(OverlayText.average(StagMonitorService.savedPetrolAverage(prefs,petrolK)));
+  synchronized(StagMonitorService.BAR_LOCK){
+   boolean running=prefs.getBoolean("journey_running",false);
+   boolean partial=prefs.getBoolean("journey_partial",false);
+   journeyLabel.setText((running?"Текущая поездка: ":"Последняя поездка: ")+TripCost.display(StagMonitorService.savedJourneyCost(prefs))+
+    (partial?" • неполные данные":""));
+  }
+  priceLabel.setText(KloPrices.description(prefs)+" • цены фиксируются на начало поездки");
   double distance=num("trip_metres",0),exposure=num("trip_exposure",0),uncovered=num("trip_uncovered",0);
   double tripMean=distance>=100?100000*exposure*c/distance:Double.NaN;
   JSONArray a=fills();double k=0,l=0;StringBuilder h=new StringBuilder("История заправок\n");

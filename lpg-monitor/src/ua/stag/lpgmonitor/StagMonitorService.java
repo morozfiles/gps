@@ -20,7 +20,7 @@ public final class StagMonitorService extends Service {
  private volatile String releaseState="";
  private final StringBuilder releaseLog=new StringBuilder();
  private final BroadcastReceiver screen=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
-  if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){paused=true;wakeGeneration++;if(sessionRunning)holdCleanupWake();}
+  if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){paused=true;wakeGeneration++;if(sessionRunning)holdCleanupWake();finishJourneyOnSleep();}
   else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())){paused=false;wakeGeneration++;}
  }};
  private synchronized void holdCleanupWake(){
@@ -40,6 +40,29 @@ public final class StagMonitorService extends Service {
  private final FuelModel.Accumulator model=new FuelModel.Accumulator();
  private final TripFuel trip=new TripFuel();
  private final BarAverage bar=new BarAverage(),petrolBar=new BarAverage();
+ private final TripCost journey=new TripCost();
+ private void writeJourney(SharedPreferences.Editor e){
+  e.putBoolean("journey_started",journey.started).putBoolean("journey_running",journey.running)
+   .putBoolean("journey_partial",journey.partial).putLong("journey_gas",Double.doubleToLongBits(journey.gas))
+   .putLong("journey_petrol",Double.doubleToLongBits(journey.petrol))
+   .putLong("journey_gp",Double.doubleToLongBits(journey.gasPrice))
+   .putLong("journey_pp",Double.doubleToLongBits(journey.petrolPrice))
+   .putInt("journey_boot",BootStart.boot(this));
+ }
+ static double savedJourneyCost(SharedPreferences p){
+  synchronized(BAR_LOCK){
+   return TripCost.cost(p.getBoolean("journey_started",false),
+    Double.longBitsToDouble(p.getLong("journey_gas",0)),
+    Double.longBitsToDouble(p.getLong("journey_petrol",0)),
+    Double.longBitsToDouble(p.getLong("journey_gp",0)),
+    Double.longBitsToDouble(p.getLong("journey_pp",0)));
+  }
+ }
+ private void finishJourneyOnSleep(){
+  synchronized(BAR_LOCK){
+   if(journey.running){journey.gap();journey.finish();SharedPreferences.Editor e=prefs.edit();writeJourney(e);e.commit();}
+  }
+ }
  private double petrolRate=Double.NaN,gasRate=Double.NaN;
  // UI reset and service persistence share a lock. A frame already in flight
  // must never restore the erased totals from the previous period.
@@ -110,6 +133,13 @@ public final class StagMonitorService extends Service {
   if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
   if(active)return START_STICKY;
   restoreTotals();
+  KloPrices.refresh(prefs);
+  synchronized(BAR_LOCK){
+   journey.restore(prefs.getBoolean("journey_started",false),prefs.getBoolean("journey_running",false),
+    prefs.getBoolean("journey_partial",false),saved("journey_gas"),saved("journey_petrol"),saved("journey_gp"),saved("journey_pp"));
+   int boot=BootStart.boot(this);
+   if(boot>=0&&boot!=prefs.getInt("journey_boot",-1))journey.finish();
+  }
   // Legacy 30s arithmetic averages cannot be converted to total litres/km.
   // Start a fresh bar period once on upgrade; keep all main trip totals.
   synchronized(BAR_LOCK){
@@ -143,7 +173,7 @@ public final class StagMonitorService extends Service {
   synchronized(BAR_LOCK){
   syncBarReset();
   FuelModel.Total t=model.total;
-  if(!fresh){bar.breakContinuity();petrolBar.breakContinuity();}
+  if(!fresh){bar.breakContinuity();petrolBar.breakContinuity();journey.gap();}
   bar.expire(System.currentTimeMillis());petrolBar.expire(System.currentTimeMillis());
   SharedPreferences.Editor e=prefs.edit().putInt("gc_model",1).putString("stag_state",state).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
    .putLong("stag_exposure",Double.doubleToLongBits(t.exposure)).putLong("stag_seconds",Double.doubleToLongBits(t.seconds)).putLong("stag_gaps",Double.doubleToLongBits(t.gapSeconds)).putLong("stag_gas_seconds",Double.doubleToLongBits(t.gasSeconds))
@@ -155,6 +185,7 @@ public final class StagMonitorService extends Service {
    .putLong("petrol_volume",Double.doubleToLongBits(petrolBar.litres)).putLong("petrol_distance",Double.doubleToLongBits(petrolBar.metres))
    .putLong("petrol_partial_volume",Double.doubleToLongBits(petrolBar.partLitres)).putLong("petrol_partial_distance",Double.doubleToLongBits(petrolBar.partMetres))
    .putLong("petrol_partial_ms",Double.doubleToLongBits(petrolBar.partMs));
+  writeJourney(e);
   long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
   }
  }
@@ -166,7 +197,7 @@ public final class StagMonitorService extends Service {
     long currentClock=sleepClock(),generation=wakeGeneration;
     if(generation!=seenWake||ResumePolicy.slept(clock,currentClock)||(wasAsleep&&awake)){
      failures=0;blocked=false;probeUsed=false;retryAt=0;seenWake=generation;model.discontinuity();trip.discontinuity();
-     if(awake){bootReadyAt=SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS;publish("Пробуждение • ожидаем готовность Bluetooth",false);}
+     if(awake){if(wasAsleep||ResumePolicy.slept(clock,currentClock))finishJourneyOnSleep();bootReadyAt=SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS;publish("Пробуждение • ожидаем готовность Bluetooth",false);}
     }
     clock=currentClock;wasAsleep=!awake;
     if(!ResumePolicy.shouldRun(!stop,awake)){publish("Сон магнитолы • чтение приостановлено",false);Thread.sleep(1000);continue;}
@@ -240,6 +271,12 @@ public final class StagMonitorService extends Service {
      long wall=System.currentTimeMillis();
      bar.accept(wall,lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),speed,obd,source,gaps,odometer,s.mode);
      petrolBar.accept(wall,lastFrame,petrolRate,speed,obd,source,gaps,odometer,s.mode);
+     if(!paused&&wakeGeneration==sessionGeneration){
+      double coef=FuelModel.effectiveCoefficient(Double.longBitsToDouble(prefs.getLong("gc_coef",0)));
+      double pk=PetrolModel.multiplier(Double.longBitsToDouble(prefs.getLong("petrol_factor",Double.doubleToLongBits(1))));
+      journey.accept(lastFrame,s.rpm,s.mode,FuelModel.lph(coef,gasRate),petrolRate*pk,KloPrices.gas(prefs),KloPrices.petrol(prefs));
+     }
+     KloPrices.refresh(prefs);
     }
     trip.add(now,rate,s.mode,odometer,gaps,obd);
     latest=(s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
