@@ -96,13 +96,13 @@ public final class StagMonitorService extends Service {
   long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
  }
  private void supervise(){
-  int failures=0;long seenWake=wakeGeneration,clock=sleepClock(),retryAt=0;boolean blocked=false,wasAsleep=paused;
+  int failures=0;long seenWake=wakeGeneration,clock=sleepClock(),retryAt=0;boolean blocked=false,wasAsleep=paused,probeUsed=false;
   try{
    while(!stop&&prefs.getBoolean("resume_requested",false)){
     boolean awake=interactive();
     long currentClock=sleepClock(),generation=wakeGeneration;
     if(generation!=seenWake||ResumePolicy.slept(clock,currentClock)||(wasAsleep&&awake)){
-     failures=0;blocked=false;retryAt=0;seenWake=generation;model.discontinuity();trip.discontinuity();
+     failures=0;blocked=false;probeUsed=false;retryAt=0;seenWake=generation;model.discontinuity();trip.discontinuity();
      if(awake){bootReadyAt=SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS;publish("Пробуждение • ожидаем готовность Bluetooth",false);}
     }
     clock=currentClock;wasAsleep=!awake;
@@ -120,10 +120,13 @@ public final class StagMonitorService extends Service {
     if(stop)break;
     model.discontinuity();trip.discontinuity();
     blocked=ResumePolicy.hardBlock(localExitVerified,releaseState,stopReason);
-    if(model.total.frames>framesBefore)failures=0;
+    if(model.total.frames>framesBefore){failures=0;probeUsed=false;}
     failures++;
     if(!interactive()||wakeGeneration!=beforeWake||ResumePolicy.slept(before,sleepClock())){wasAsleep=true;continue;}
-    if(ResumePolicy.retry(failures,blocked)){
+    if(blocked&&ResumePolicy.mayProbe(localExitVerified,releaseState,stopReason,probeUsed)){
+     probeUsed=true;blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;
+     publish(stopReason+" • локальный канал закрыт; одна проверка Novacar через 60 с",false);
+    }else if(ResumePolicy.retry(failures,blocked)){
      long until=SystemClock.elapsedRealtime()+ResumePolicy.delay(failures);
      while(!stop&&interactive()&&wakeGeneration==beforeWake&&SystemClock.elapsedRealtime()<until)Thread.sleep(250);
     }else if(blocked)publish(stopReason+" • автоматический повтор заблокирован до безопасного восстановления",false);
@@ -151,12 +154,12 @@ public final class StagMonitorService extends Service {
    long deadline=SystemClock.elapsedRealtime()+20000;
    while(!ready&&SystemClock.elapsedRealtime()<deadline){guard();Thread.sleep(100);}
    if(!ready)throw new IOException("Novacar BTU не подтверждён");
-   guard();send(control,"INIT");response(0x80,44,5000);
-   send(control,"INFO");response(0x83,0,5000);
+   guard();send(control,"INIT");response(0x80,44,8000);
+   guard();send(control,"INFO");response(0x83,0,8000);
    journal=openFileOutput(JOURNAL,MODE_APPEND);long logBytes=getFileStreamPath(JOURNAL).length();
    long sessionClock=sleepClock();
    while(!stop){
-    guard();if(ResumePolicy.slept(sessionClock,sleepClock()))throw new InterruptedIOException("Пробуждение магнитолы");send(control,"LIVE");byte[] bytes=response(0x94,109,5000);
+    guard();if(ResumePolicy.slept(sessionClock,sleepClock()))throw new InterruptedIOException("Пробуждение магнитолы");send(control,"LIVE");byte[] bytes=response(0x94,109,8000);
     String hex=StagFrames.hex(bytes);Decoder.Sample s=Decoder.frame(hex);
     lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);model.add(s,now);
     double speed=Double.longBitsToDouble(prefs.getLong("obd_speed",Double.doubleToLongBits(Double.NaN)));
@@ -179,12 +182,13 @@ public final class StagMonitorService extends Service {
    if(control!=null){try{send(control,"STOP");}catch(IOException ignored){}try{control.close();}catch(IOException ignored){}}
    java.lang.Process p=bridge;
    boolean exited=p==null;
-   if(p!=null){try{exited=p.waitFor(15000,TimeUnit.MILLISECONDS);if(!exited){p.destroy();exited=p.waitFor(2000,TimeUnit.MILLISECONDS);}}catch(Exception ignored){}}
+   if(p!=null){try{exited=p.waitFor(22000,TimeUnit.MILLISECONDS);if(!exited){p.destroy();exited=p.waitFor(2000,TimeUnit.MILLISECONDS);}}catch(Exception ignored){}}
    bridge=null;
    try{if(data!=null)data.join(1000);if(err!=null)err.join(1000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
    localExitVerified=exited&&(data==null||!data.isAlive())&&(err==null||!err.isAlive());
    if(!localExitVerified)stopReason+=" • завершение процесса не подтверждено";
    if(!bridgeStatus.isEmpty())stopReason+=" • "+bridgeStatus;
+   if(releaseState.equals("TARGET_RELEASE_UNVERIFIED"))stopReason+=" • Novacar: отключение не подтверждено";
    String releaseInfo=releaseState.isEmpty()?"TARGET_RELEASE_UNKNOWN":releaseState;
    // Keep the actual bridge failure in the journal even after earlier successful trips.
    try(FileOutputStream log=openFileOutput(JOURNAL,MODE_APPEND)){String events;synchronized(releaseLog){events=releaseLog.toString();}log.write(("\n=== STAG RELEASE ===\n"+events+"BRIDGE_STATUS="+bridgeStatus+"\nSTOP_REASON="+stopReason+"\n"+releaseInfo+"\nLOCAL_EXIT_VERIFIED="+localExitVerified+"\n").getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}

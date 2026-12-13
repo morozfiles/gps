@@ -66,6 +66,11 @@ owner(){
  }
  END{if(slot~/^[5-8]$/ && ownerpid~/^[0-9]+$/)print slot,ownerpid}'
 }
+target_disconnected(){
+ [ -n "$capture" ] && [ -f "$lock/log" ] || return 1
+ [ -z "$(owner)" ] || return 1
+ tail -n +$((baseline+1)) "$lock/log" | awk -v mac="$mac" -v pid="${initial_blink%%:*}" '$3==pid && /on_spp_disconnected start spp_num/ && index($0,mac){yes=1} END{exit !yes}'
+}
 cleanup(){
  [ "$closing" = 0 ] || return
  closing=1
@@ -74,10 +79,9 @@ cleanup(){
  if [ -n "$current_blink" ] && [ "$current_blink" != "$initial_blink" ]; then
   released=1; echo "RELEASE_EVENT BLINK_INSTANCE_CHANGED" >&2
  fi
- if [ "$confirmed" = 1 ] && [ "$released" = 0 ] && [ -n "$capture" ] && kill -0 "$capture" 2>/dev/null; then
-  # A disconnect during suspend may already have released our target. Require
-  # a target-specific disconnect event and no later currently-owned slot.
-  if [ -z "$(owner)" ] && tail -n +$((baseline+1)) "$lock/log" | grep -i "$mac" | grep -E "on_spp_disconnected start spp_num" >/dev/null; then
+ if [ "$confirmed" = 1 ] && [ "$released" = 0 ]; then
+  # Read even if logcat exited during suspend; require the session PID/MAC.
+  if target_disconnected; then
    released=1; echo "RELEASE_EVENT TARGET_ALREADY_DISCONNECTED" >&2
   fi
  fi
@@ -99,7 +103,7 @@ cleanup(){
      # One write, no reads or terminal setting changes on this shared command port.
      if timeout 2 sh -c 'printf "AT-SH%s\r" "$1" > /dev/BT_serial' sh "$slot" 4>&-; then
       sent=1; echo "RELEASE_EVENT TARGET_SH_SENT slot=$slot" >&2
-      for t in $(seq 1 12); do
+      for t in $(seq 1 24); do
        if tail -n +$((mark+1)) "$lock/log" | awk -v mac="$mac" -v slot="$slot" -v pid="$ownerpid" '$3==pid && /on_spp_disconnected start spp_num/ && index($0,"spp_num(" slot ")") && index($0,mac){yes=1} END{exit !yes}'; then released=1; break; fi
        sleep 0.25
       done
@@ -118,6 +122,13 @@ cleanup(){
   wait "$job" 2>/dev/null
  fi
  echo LOCAL_CLOSE_DONE >&2
+ # A remote disconnect indication can arrive only after local socket EOF.
+ if [ "$confirmed" = 1 ] && [ "$released" = 0 ]; then
+  for t in $(seq 1 12); do
+   if target_disconnected; then released=1; echo "RELEASE_EVENT TARGET_DISCONNECTED_AFTER_CLOSE" >&2; break; fi
+   sleep 0.25
+  done
+ fi
  [ -z "$capture" ] || { kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; }
  rm -f "$lock/input" "$lock/log"
  # This directory was created exclusively by this invocation. Never
@@ -146,7 +157,7 @@ for t in $(seq 1 12); do
  sleep 0.5
 done
 [ "$confirmed" = 1 ] || { echo NO_TARGET_CONFIRMATION >&2; exit 1; }
-sleep 0.7
+sleep 1.5
 echo TARGET_READY >&2
 phase=0
 while IFS= read -r -t 10 cmd; do
