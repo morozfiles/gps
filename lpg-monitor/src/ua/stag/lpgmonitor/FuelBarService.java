@@ -61,7 +61,8 @@ public final class FuelBarService extends AccessibilityService {
   double lph=fresh?FuelModel.lph(c,number("gas_display_rate",Double.NaN)):Double.NaN;
   double speed=ObdMonitorService.active&&OverlayText.fresh(now,prefs.getLong("obd_at",0),3500)?number("obd_speed",Double.NaN):Double.NaN;
   boolean showCost=prefs.getBoolean(SHOW_COST,false);
-  String text=TripCost.overlay(OverlayText.accumulated(lph,speed,mean,idle),showCost,
+  int lastMode=prefs.getInt("last_fuel_mode",0);
+  String text=TripCost.overlay(OverlayText.gasAccumulated(lph,speed,mean,idle,lastMode,fresh),showCost,
    showCost?StagMonitorService.savedJourneyCost(prefs):Double.NaN);
   Rect bounds=wm.getMaximumWindowMetrics().getBounds();
   int w=bounds.width(),h=bounds.height();

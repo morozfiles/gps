@@ -7,7 +7,7 @@ package ua.stag.lpgmonitor;
  */
 final class BarAverage {
  static final long PERIOD_MS=48L*60*60*1000, BLOCK_MS=30000, IDLE_MS=180000, MAX_GAP_MS=3000;
- static final int VERSION=2;
+ static final int VERSION=3;
  long start,count;double litres,metres,partLitres,partMetres,partMs;
  private long prevAt=-1,idleSince=-1,prevGaps;
  private int prevSource,prevMode;
@@ -58,6 +58,10 @@ final class BarAverage {
    }
   }
   prevAt=at;prevLph=lph;prevSpeed=speed;prevMetres=odometer;prevSource=source;prevGaps=gaps;prevMode=mode;
+ }
+ // LPG average uses only LPG-mode intervals, including stationary gas use.
+ void acceptGas(long wall,long at,double lph,double speed,boolean valid,int source,long gaps,double odometer,int mode){
+  accept(wall,at,lph,speed,valid&&mode==10,source,gaps,odometer,mode);
  }
  boolean hourly(long at){return idleSince>=0&&prevAt>=0&&at>=prevAt&&at-prevAt<=MAX_GAP_MS&&at-idleSince>=IDLE_MS;}
  static double mean(long wall,long start,long count,double litres,double metres,double coef){

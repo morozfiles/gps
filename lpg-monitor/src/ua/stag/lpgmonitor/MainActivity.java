@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,18);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",46);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.35",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.36",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -112,7 +112,7 @@ public final class MainActivity extends Activity {
    e.commit();refresh();
   }).show();});
   button(details,"Очистить историю заправок").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Удалить историю заправок?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{prefs.edit().remove("fills").apply();refresh();}).show());
-  label(details,"Верхняя пара — газ, нижняя — расчётный бензин. Слева мгновенные л/ч, справа средние л/100 км на весь учтённый пробег (48 часов, включая стоянку). В трее только газ. Бензин начинает накапливаться после обновления; сброс очищает оба периода. При отсутствии свежих данных мгновенные значения скрываются, средние сохраняются до истечения периода.",14);
+  label(details,"Верхняя пара — газ, нижняя — расчётный бензин. Слева мгновенные л/ч, справа средние л/100 км. Газ учитывается только на газе (48 часов, включая стоянку), бензин — на общий учтённый пробег. На бензине газовый средний скрыт и его накопление приостановлено. В трее только газ. Бензин начинает накапливаться после обновления; сброс очищает оба периода. При отсутствии свежих данных мгновенные значения скрываются, средние сохраняются до истечения периода.",14);
   refresh();
  }
  @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);KloPrices.refresh(prefs);restoreRequested();}
@@ -139,7 +139,7 @@ public final class MainActivity extends Activity {
  private void configureBar(){
   LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(22,8,22,8);
   CheckBox enabled=new CheckBox(this);enabled.setText("Показывать расход в верхней панели");enabled.setChecked(prefs.getBoolean("bar_enabled",false));panel.addView(enabled);
-  label(panel,"Средний расход: все учтённые литры (в том числе на стоянке) на общий учтённый пробег. Обновляется каждые 30 секунд достоверных данных, сброс через 48 часов. На л/ч переключается после 3 минут подтверждённой стоянки, при движении сразу обратно. При потере связи — последнее среднее. До 100 м учтённого пробега или первого блока — прочерки.",15);
+  label(panel,"Средний расход газа: литры и пробег только в газовом режиме, включая стоянку. На бензине учёт приостановлен и газовый показатель скрыт. Обновляется каждые 30 секунд достоверных данных, сброс через 48 часов. На л/ч переключается после 3 минут подтверждённой стоянки, при движении сразу обратно. При потере связи — последнее среднее. До 100 м учтённого пробега или первого блока — прочерки.",15);
   SeekBar x=barSlider(panel,"Положение по горизонтали",850,prefs.getInt("bar_x",185),0);
   SeekBar y=barSlider(panel,"Высота (центр текста)",140,prefs.getInt("bar_y",38),10);
   SeekBar font=barSlider(panel,"Размер шрифта",53,prefs.getInt("bar_font",28),12);
@@ -212,7 +212,8 @@ public final class MainActivity extends Activity {
    periodDistance=BarAverage.current(System.currentTimeMillis(),prefs.getLong("bar_period_start",0))
     &&prefs.getInt("bar_calc_version",0)==BarAverage.VERSION?num("bar_distance",0):0;
   }
-  mean.setText(OverlayText.average(average));
+  int lastMode=prefs.getInt("last_fuel_mode",0);
+  mean.setText(OverlayText.gasAccumulated(Double.NaN,Double.NaN,average,false,lastMode,fresh));
   double petrolK=PetrolModel.multiplier(num("petrol_factor",1));
   petrolInstant.setText(OverlayText.hourly(fresh?num("petrol_live_lph",Double.NaN)*petrolK:Double.NaN));
   petrolMean.setText(OverlayText.average(StagMonitorService.savedPetrolAverage(prefs,petrolK)));
@@ -227,7 +228,7 @@ public final class MainActivity extends Activity {
   double tripMean=distance>=100?100000*exposure*c/distance:Double.NaN;
   JSONArray a=fills();double k=0,l=0;StringBuilder h=new StringBuilder("История заправок\n");
   for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o==null)continue;double x=o.optDouble("km"),y=o.optDouble("l");if(!Double.isFinite(x)||!Double.isFinite(y)||x<=0||y<0)continue;k+=x;l+=y;if(i>=a.length()-10)h.append(fmt(x)).append(" км / ").append(fmt(y)).append(" л = ").append(fmt(Decoder.average(y,x))).append(" л/100 км\n");}
-  String meanLabel=Double.isFinite(average)
+  String meanLabel=lastMode==1?"Бензин • учёт газа приостановлен":Double.isFinite(average)
    ?(fresh&&speedFresh?"Средний за текущий период":"Последний средний за текущий период")
    :"Средний: ожидаем достоверный пробег";
   String ss=prefs.getString("stag_state","STAG выключен");
