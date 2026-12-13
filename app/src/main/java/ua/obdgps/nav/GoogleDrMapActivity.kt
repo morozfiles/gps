@@ -1518,7 +1518,7 @@ class GoogleDrMapActivity:Activity() {
         val segment=progress.nearestShapeIndex.coerceIn(0,route.points.size-2)
         val heading=routeBearing(route.points[segment],route.points[segment+1])
         cameraHeading=heading
-        cameraZoom=NavigationCameraMath.zoom(latestSpeedKmh,progress.nextTurnMeters)
+        cameraZoom=NavigationCameraMath.zoom(latestSpeedKmh,progress.nextTurnMeters,BuildConfig.FYT7870_HEAD_UNIT)
         val ahead=NavigationCameraMath.routeLookAhead(route.points,segment,
             anchor,NavigationCameraMath.lookAheadMeters(latestSpeedKmh))
         val camera=CameraPosition.Builder().target(LatLng(ahead.lat,ahead.lon))
@@ -2106,7 +2106,7 @@ class GoogleDrMapActivity:Activity() {
         cameraHeading=NavigationCameraMath.smoothBearing(cameraHeading,
             if((speedKmh?:0.0)>=3.0)course else null,43.0)
             ?:NavigationCameraMath.normalizeBearing(course?:0.0)
-        val targetZoom=NavigationCameraMath.zoom(speedKmh,progress.nextTurnMeters)
+        val targetZoom=NavigationCameraMath.zoom(speedKmh,progress.nextTurnMeters,BuildConfig.FYT7870_HEAD_UNIT)
         cameraZoom=if(cameraZoom==null)targetZoom else
             (cameraZoom!!+(targetZoom-cameraZoom!!)*0.34f)
         val center=RouteDisplayGeometry.atDistance(route.points,

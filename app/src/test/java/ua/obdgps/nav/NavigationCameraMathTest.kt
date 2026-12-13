@@ -23,6 +23,22 @@ class NavigationCameraMathTest {
             NavigationCameraMath.zoom(60.0,null))
     }
 
+    @Test fun fytCityZoomIsCloserAndContinuous(){
+        assertEquals(17.7f,NavigationCameraMath.zoom(60.0,null,true),0.001f)
+        assertEquals(17.4f,NavigationCameraMath.zoom(60.0,null),0.001f)
+        assertTrue(NavigationCameraMath.zoom(50.0,null,true)>NavigationCameraMath.zoom(50.0,null))
+        assertTrue(NavigationCameraMath.zoom(70.0,null,true)>NavigationCameraMath.zoom(70.0,null))
+        for(speed in listOf(0.0,30.0,100.0,180.0))
+            assertEquals(NavigationCameraMath.zoom(speed,null),NavigationCameraMath.zoom(speed,null,true),0.001f)
+        for(speed in 1..180){
+            val prev=NavigationCameraMath.zoom(speed-1.0,null,true)
+            val next=NavigationCameraMath.zoom(speed.toDouble(),null,true)
+            assertTrue(next<=prev+0.0001f)
+            assertTrue(prev-next<0.03f)
+        }
+        assertTrue(NavigationCameraMath.zoom(60.0,35.0,true)>NavigationCameraMath.zoom(60.0,null,true))
+    }
+
     @Test fun fytTiltStartsHighAndReachesSdkLimit(){
         assertEquals(64f,NavigationCameraMath.tilt(0.0,true),0.01f)
         assertTrue(NavigationCameraMath.tilt(10.0,true)>64f)

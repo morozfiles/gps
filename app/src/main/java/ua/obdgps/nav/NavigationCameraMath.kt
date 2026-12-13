@@ -17,15 +17,16 @@ internal object NavigationCameraMath {
         return normalizeBearing(previous+delta.coerceIn(-stepDegrees,stepDegrees))
     }
 
-    fun zoom(speedKmh:Double?,turnMeters:Double?):Float {
+    fun zoom(speedKmh:Double?,turnMeters:Double?,fyt:Boolean=false):Float {
         val speed=(speedKmh?:0.0).takeIf{it.isFinite()}?.coerceIn(0.0,180.0)?:0.0
-        // FYT screen: stay close to the road. At 60 km/h use zoom 17.4
-        // (previously 16.2), and never zoom out to a region-wide view.
+        // FYT: make city-speed guidance more readable without changing
+        // the low-speed or highway endpoints. Interpolate continuously.
+        val cityZoom=if(fyt)17.7 else 17.4
         val normal=when {
             speed<8.0 -> 17.85
             speed<30.0 -> 17.85-(speed-8.0)/22.0*0.10
-            speed<60.0 -> 17.75-(speed-30.0)/30.0*0.35
-            speed<100.0 -> 17.4-(speed-60.0)/40.0*0.5
+            speed<60.0 -> 17.75-(speed-30.0)/30.0*(17.75-cityZoom)
+            speed<100.0 -> cityZoom-(speed-60.0)/40.0*(cityZoom-16.9)
             else -> 16.9-(speed-100.0)/80.0*0.35
         }
         val turnBoost=if(turnMeters!=null && turnMeters.isFinite() &&
