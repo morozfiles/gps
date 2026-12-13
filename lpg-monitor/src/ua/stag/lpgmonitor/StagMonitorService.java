@@ -64,7 +64,7 @@ public final class StagMonitorService extends Service {
   }
  }
  private double petrolRate=Double.NaN,gasRate=Double.NaN;
- private int fuelMode;
+ private int fuelMode,engineRpm;
  // UI reset and service persistence share a lock. A frame already in flight
  // must never restore the erased totals from the previous period.
  static final Object BAR_LOCK=new Object();
@@ -181,7 +181,7 @@ public final class StagMonitorService extends Service {
    .putLong("stag_exposure",Double.doubleToLongBits(t.exposure)).putLong("stag_seconds",Double.doubleToLongBits(t.seconds)).putLong("stag_gaps",Double.doubleToLongBits(t.gapSeconds)).putLong("stag_gas_seconds",Double.doubleToLongBits(t.gasSeconds))
    .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest)
    .putInt("bar_calc_version",BarAverage.VERSION).putLong("bar_period_start",bar.start).putLong("bar_block_count",bar.count).putLong("bar_volume",Double.doubleToLongBits(bar.litres)).putLong("bar_distance",Double.doubleToLongBits(bar.metres)).putLong("bar_partial_volume",Double.doubleToLongBits(bar.partLitres)).putLong("bar_partial_distance",Double.doubleToLongBits(bar.partMetres)).putLong("bar_partial_ms",Double.doubleToLongBits(bar.partMs)).putLong("bar_idle_at",fresh&&bar.hourly(lastFrame)?lastFrame:0);
-  if(fresh)e.putInt("last_fuel_mode",fuelMode);
+  if(fresh)e.putInt("last_fuel_mode",fuelMode).putInt("last_engine_rpm",engineRpm);
   e.putLong("gas_display_rate",Double.doubleToLongBits(fresh?gasRate:Double.NaN))
    .putLong("petrol_live_lph",Double.doubleToLongBits(fresh?petrolRate:Double.NaN))
    .putLong("petrol_period_start",petrolBar.start).putLong("petrol_block_count",petrolBar.count)
@@ -264,7 +264,7 @@ public final class StagMonitorService extends Service {
    while(!stop){
     guard();if(ResumePolicy.slept(sessionClock,sleepClock()))throw new InterruptedIOException("Пробуждение магнитолы");send(control,"LIVE");byte[] bytes=response(0x94,109,8000);
     String hex=StagFrames.hex(bytes);Decoder.Sample s=Decoder.frame(hex);
-    lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);fuelMode=s.mode;gasRate=PetrolModel.gasRate(s);petrolRate=PetrolModel.referenceLph(s);model.add(s,now);
+    lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);fuelMode=s.mode;engineRpm=s.rpm;gasRate=PetrolModel.gasRate(s);petrolRate=PetrolModel.referenceLph(s);model.add(s,now);
     // Read speed, timestamp and distance from one atomic preferences snapshot.
     Map<String,?> snapshot=prefs.getAll();
     Object speedValue=snapshot.get("obd_speed"),atValue=snapshot.get("obd_at");

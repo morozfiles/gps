@@ -28,6 +28,12 @@ final class OverlayText {
   if(!fresh||lastFuelMode!=10)return average(mean);
   return accumulated(lph,speed,mean,idle);
  }
+ // A stale or stopped engine is not a confirmed active fuel mode.
+ static int indicatorMode(int mode,boolean fresh,int rpm){
+  return fresh&&rpm>0&&(mode==1||mode==10)?mode:0;
+ }
+ static int indicatorColor(int mode){return mode==10?0xff52e68a:mode==1?0xff429bff:0xff919ba6;}
+ static int gasTextColor(int mode){return mode==10?0xffffffff:0xffb8b8b8;}
  static String unavailable(int mode){return mode==1?"— л/ч":mode==2?"— л/100 км  — л/ч":"— л/100 км";}
  // These ranges are shared by the Android renderer and plain Java tests.
  static final float LITRE_SCALE=0.82f, DISTANCE_SCALE=0.62f;
