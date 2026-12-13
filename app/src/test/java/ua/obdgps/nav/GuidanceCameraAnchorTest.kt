@@ -15,7 +15,9 @@ class GuidanceCameraAnchorTest {
     }
 
     @Test fun arrowUsesExtraSpaceWhenNoticeBannerAllows(){
-        assertEquals(888,GuidanceCameraAnchor.markerY(1200,1000,50))
+        assertEquals(950,GuidanceCameraAnchor.markerY(1200,1000,50))
+        assertEquals(960,GuidanceCameraAnchor.markerY(1200,1150,42))
+        assertTrue(GuidanceCameraAnchor.markerY(600,250,42)<=208)
     }
 
     @Test fun shorterScreenKeepsVehicleAboveNoticeBanner(){

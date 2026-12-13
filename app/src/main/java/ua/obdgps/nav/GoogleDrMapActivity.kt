@@ -590,7 +590,7 @@ class GoogleDrMapActivity:Activity() {
             // Restore the three useful route/status notices ABOVE the compact
             // one-row Finish / ETA / Remaining / Speed bar.
             val notice=surface().apply {
-                setPadding(dp(14),dp(7),dp(14),dp(7))
+                setPadding(dp(14),dp(4),dp(14),dp(4))
                 visibility=View.GONE
             }
             fytNoticeStatus=TextView(this).apply {
@@ -616,7 +616,7 @@ class GoogleDrMapActivity:Activity() {
             // translucent banner sits directly above without making it tall.
             root.addView(notice,FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,-2,Gravity.BOTTOM).apply {
-                setMargins(dp(12),0,dp(12),dp(79))
+                setMargins(dp(12),0,dp(12),dp(75))
             })
             fytNoticeBanner=notice
         }
@@ -1912,7 +1912,7 @@ class GoogleDrMapActivity:Activity() {
                     val noticeTop=(fytNoticeBanner?.top ?: mapView.height)-
                         mapView.top
                     val y=GuidanceCameraAnchor.markerY(mapView.height,
-                        noticeTop,dp(50))
+                        noticeTop,dp(42))
                     val projection=google.projection
                     val actualPixel=projection.toScreenLocation(marker.position)
                     if(abs(actualPixel.x-mapView.width/2)<=5 &&

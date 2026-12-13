@@ -19,14 +19,22 @@ internal object NavigationCameraMath {
 
     fun zoom(speedKmh:Double?,turnMeters:Double?,fyt:Boolean=false):Float {
         val speed=(speedKmh?:0.0).takeIf{it.isFinite()}?.coerceIn(0.0,180.0)?:0.0
-        // FYT: make city-speed guidance more readable without changing
-        // the low-speed or highway endpoints. Interpolate continuously.
-        val cityZoom=if(fyt)17.7 else 17.4
-        val normal=when {
+        // FYT: keep roads readable throughout the urban speed range.
+        // Only approach the existing highway scale near 100 km/h.
+        // The live camera already interpolates zoom over time.
+        val normal=if(fyt)when {
+            speed<8.0 -> 18.2
+            speed<30.0 -> 18.2-(speed-8.0)/22.0*0.08
+            speed<60.0 -> 18.12-(speed-30.0)/30.0*0.07
+            speed<80.0 -> 18.05-(speed-60.0)/20.0*0.15
+            speed<90.0 -> 17.9-(speed-80.0)/10.0*0.35
+            speed<100.0 -> 17.55-(speed-90.0)/10.0*0.65
+            else -> 16.9-(speed-100.0)/80.0*0.35
+        }else when {
             speed<8.0 -> 17.85
             speed<30.0 -> 17.85-(speed-8.0)/22.0*0.10
-            speed<60.0 -> 17.75-(speed-30.0)/30.0*(17.75-cityZoom)
-            speed<100.0 -> cityZoom-(speed-60.0)/40.0*(cityZoom-16.9)
+            speed<60.0 -> 17.75-(speed-30.0)/30.0*0.35
+            speed<100.0 -> 17.4-(speed-60.0)/40.0*0.5
             else -> 16.9-(speed-100.0)/80.0*0.35
         }
         val turnBoost=if(turnMeters!=null && turnMeters.isFinite() &&

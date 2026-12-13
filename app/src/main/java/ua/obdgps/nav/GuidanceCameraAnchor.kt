@@ -9,10 +9,11 @@ import kotlin.math.*
 internal object GuidanceCameraAnchor {
     fun markerY(viewHeightPx:Int,noticeTopPx:Int,clearancePx:Int):Int {
         if(viewHeightPx<=0)return 0
-        val preferred=viewHeightPx*0.74
-        val safeLimit=(noticeTopPx-clearancePx).toDouble()
+        val preferred=viewHeightPx*0.80
+        val safeLimit=(noticeTopPx-clearancePx.coerceAtLeast(0)).toDouble()
+        // A tall notification must not force the marker behind it.
         return min(preferred,safeLimit)
-            .coerceIn(viewHeightPx*0.44,viewHeightPx*0.78).roundToInt()
+            .coerceIn(0.0,viewHeightPx*0.84).roundToInt()
     }
 
     /** Geographic delta of the camera target toward a fixed marker pixel. */

@@ -24,17 +24,21 @@ class NavigationCameraMathTest {
     }
 
     @Test fun fytCityZoomIsCloserAndContinuous(){
-        assertEquals(17.7f,NavigationCameraMath.zoom(60.0,null,true),0.001f)
+        assertEquals(18.05f,NavigationCameraMath.zoom(60.0,null,true),0.001f)
+        assertEquals(18.2f,NavigationCameraMath.zoom(0.0,null,true),0.001f)
+        assertEquals(17.9f,NavigationCameraMath.zoom(80.0,null,true),0.001f)
+        assertEquals(17.55f,NavigationCameraMath.zoom(90.0,null,true),0.001f)
         assertEquals(17.4f,NavigationCameraMath.zoom(60.0,null),0.001f)
         assertTrue(NavigationCameraMath.zoom(50.0,null,true)>NavigationCameraMath.zoom(50.0,null))
         assertTrue(NavigationCameraMath.zoom(70.0,null,true)>NavigationCameraMath.zoom(70.0,null))
-        for(speed in listOf(0.0,30.0,100.0,180.0))
+        for(speed in listOf(100.0,180.0))
             assertEquals(NavigationCameraMath.zoom(speed,null),NavigationCameraMath.zoom(speed,null,true),0.001f)
         for(speed in 1..180){
             val prev=NavigationCameraMath.zoom(speed-1.0,null,true)
             val next=NavigationCameraMath.zoom(speed.toDouble(),null,true)
             assertTrue(next<=prev+0.0001f)
-            assertTrue(prev-next<0.03f)
+            assertTrue(prev-next<0.066f)
+            if(speed<=90)assertTrue(next>NavigationCameraMath.zoom(speed.toDouble(),null))
         }
         assertTrue(NavigationCameraMath.zoom(60.0,35.0,true)>NavigationCameraMath.zoom(60.0,null,true))
     }
