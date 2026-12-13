@@ -43,6 +43,16 @@ public final class StagMonitorService extends Service {
  // UI reset and service persistence share a lock. A frame already in flight
  // must never restore the erased totals from the previous period.
  static final Object BAR_LOCK=new Object();
+ // Both displays read exactly the same published 48-hour totals.
+ static double savedAverage(SharedPreferences prefs,double coefficient){
+  synchronized(BAR_LOCK){
+   if(prefs.getInt("bar_calc_version",0)!=BarAverage.VERSION)return Double.NaN;
+   return BarAverage.mean(System.currentTimeMillis(),prefs.getLong("bar_period_start",0),
+    prefs.getLong("bar_block_count",0),
+    Double.longBitsToDouble(prefs.getLong("bar_volume",0)),
+    Double.longBitsToDouble(prefs.getLong("bar_distance",0)),coefficient);
+  }
+ }
  private long barGeneration;
  static boolean resetAverage(SharedPreferences prefs){
   synchronized(BAR_LOCK){

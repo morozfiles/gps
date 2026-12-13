@@ -12,9 +12,15 @@ final class OverlayText {
     :String.format(Locale.US,"%.1f л/100 км",per);
   return mode==2?primary+"  "+hourly:primary;
  }
- static String accumulated(double lph,double speed,double mean,boolean idle){
-  if(idle&&SpeedMux.speedOK(speed)&&speed<=1.0&&Double.isFinite(lph)&&lph>=0)return String.format(Locale.US,"%.1f л/ч",lph);
+ static String hourly(double lph){
+  return Double.isFinite(lph)&&lph>=0?String.format(Locale.US,"%.1f л/ч",lph):"— л/ч";
+ }
+ static String average(double mean){
   return Double.isFinite(mean)&&mean>=0?String.format(Locale.US,"%.1f л/100 км",mean):"— л/100 км";
+ }
+ static String accumulated(double lph,double speed,double mean,boolean idle){
+  if(idle&&SpeedMux.speedOK(speed)&&speed<=1.0&&Double.isFinite(lph)&&lph>=0)return hourly(lph);
+  return average(mean);
  }
  static String unavailable(int mode){return mode==1?"— л/ч":mode==2?"— л/100 км  — л/ч":"— л/100 км";}
  // These ranges are shared by the Android renderer and plain Java tests.

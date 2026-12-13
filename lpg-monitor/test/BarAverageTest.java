@@ -57,6 +57,14 @@ public final class BarAverageTest {
   eq(mean(reset,wall+7332000),8);
   BarAverage resetRestored=restore(reset);eq(mean(resetRestored,wall+7332000),8);
   check(Double.isNaN(mean(resetRestored,newStart+BarAverage.PERIOD_MS)));
-  System.out.println("PASS: total litres/distance, idle fuel, weighted distance, partial persistence, manual reset and 48h expiry");
+  check(OverlayText.average(9.24).equals(OverlayText.accumulated(1.2,50,9.24,false)));
+  check(OverlayText.average(9.24).equals("9.2 л/100 км"));
+  check(OverlayText.hourly(1.2).equals("1.2 л/ч"));
+  check(OverlayText.hourly(Double.NaN).equals("— л/ч"));
+  check(OverlayText.average(Double.NaN).equals("— л/100 км"));
+  // Idle mode changes the tray only, not the dashboard average.
+  check(OverlayText.accumulated(1.2,0,9.24,true).equals("1.2 л/ч"));
+  check(OverlayText.average(9.24).equals("9.2 л/100 км"));
+  System.out.println("PASS: total litres/distance, idle fuel, weighted distance, partial persistence, manual reset, 48h expiry and shared dashboard values");
  }
 }
