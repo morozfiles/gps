@@ -23,9 +23,9 @@ final class OverlayText {
   return average(mean);
  }
  static String gasAccumulated(double lph,double speed,double mean,boolean idle,int lastFuelMode,boolean fresh){
-  // Suppress the previous LPG average in petrol mode, even if STAG then
-  // disconnects. An unknown fresh mode must not be presented as LPG.
-  if(lastFuelMode==1||(fresh&&lastFuelMode!=10))return average(Double.NaN);
+  // Outside confirmed live LPG mode, display the last accumulated LPG
+  // average, not a live hourly reading. The LPG accumulator stays paused.
+  if(!fresh||lastFuelMode!=10)return average(mean);
   return accumulated(lph,speed,mean,idle);
  }
  static String unavailable(int mode){return mode==1?"— л/ч":mode==2?"— л/100 км  — л/ч":"— л/100 км";}

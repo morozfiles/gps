@@ -31,12 +31,15 @@ public final class PetrolModelTest{
   eq(onlyGas.metres,500);eq(onlyGas.litres,before);check(onlyGas.count==blocks);
   for(long t=93000;t<=123000;t+=1000)onlyGas.acceptGas(wall+t,t,5,60,true,1,0,1500+(t-93000)/60.0,10);
   eq(onlyGas.metres,1000);eq(onlyGas.litres,before*2);
-  check(OverlayText.gasAccumulated(0,50,12.4,false,1,true).equals("— л/100 км"));
-  check(OverlayText.gasAccumulated(0,0,12.4,true,1,true).equals("— л/100 км"));
-  check(OverlayText.gasAccumulated(Double.NaN,50,12.4,false,1,false).equals("— л/100 км"));
+  check(OverlayText.gasAccumulated(0,50,12.4,false,1,true).equals("12.4 л/100 км"));
+  check(OverlayText.gasAccumulated(0,0,12.4,true,1,true).equals("12.4 л/100 км"));
+  check(OverlayText.gasAccumulated(Double.NaN,50,12.4,false,1,false).equals("12.4 л/100 км"));
   check(OverlayText.gasAccumulated(5,50,12.4,false,10,true).equals("12.4 л/100 км"));
   check(OverlayText.gasAccumulated(Double.NaN,50,12.4,false,10,false).equals("12.4 л/100 км"));
-  check(OverlayText.gasAccumulated(0,50,12.4,false,0,true).equals("— л/100 км"));
-  System.out.println("PASS: fuel mode separation, LPG-only distance, petrol pause, overlay mode and reset");
+  check(OverlayText.gasAccumulated(0,50,12.4,false,0,true).equals("12.4 л/100 км"));
+  check(OverlayText.gasAccumulated(1.2,0,12.4,true,10,true).equals("1.2 л/ч"));
+  check(OverlayText.gasAccumulated(1.2,0,12.4,true,10,false).equals("12.4 л/100 км"));
+  check(OverlayText.gasAccumulated(0,0,Double.NaN,true,1,true).equals("— л/100 км"));
+  System.out.println("PASS: fuel mode separation, LPG-only distance, petrol pause, retained LPG average, overlay mode and reset");
  }
 }
