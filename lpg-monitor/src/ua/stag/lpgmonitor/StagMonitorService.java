@@ -40,6 +40,29 @@ public final class StagMonitorService extends Service {
  private final FuelModel.Accumulator model=new FuelModel.Accumulator();
  private final TripFuel trip=new TripFuel();
  private final BarAverage bar=new BarAverage();
+ // UI reset and service persistence share a lock. A frame already in flight
+ // must never restore the erased totals from the previous period.
+ static final Object BAR_LOCK=new Object();
+ private long barGeneration;
+ static boolean resetAverage(SharedPreferences prefs){
+  synchronized(BAR_LOCK){
+   long generation=prefs.getLong("bar_reset_generation",0)+1;
+   return prefs.edit().putLong("bar_reset_generation",generation)
+    .putInt("bar_calc_version",BarAverage.VERSION)
+    .putLong("bar_period_start",System.currentTimeMillis()).putLong("bar_block_count",0)
+    .putLong("bar_volume",0).putLong("bar_distance",0)
+    .putLong("bar_partial_volume",0).putLong("bar_partial_distance",0)
+    .putLong("bar_partial_ms",0).putLong("bar_idle_at",0).commit();
+  }
+ }
+ // Called with BAR_LOCK held, before any mutation or publication.
+ private void syncBarReset(){
+  long generation=prefs.getLong("bar_reset_generation",0);
+  if(generation!=barGeneration){
+   bar.reset(prefs.getLong("bar_period_start",0));
+   barGeneration=generation;
+  }
+ }
  private android.content.SharedPreferences prefs;
  private Set<String> initialUsb;
  private long lastFrame,lastDurableWrite,bootReadyAt;
@@ -65,8 +88,11 @@ public final class StagMonitorService extends Service {
   restoreTotals();
   // Legacy 30s arithmetic averages cannot be converted to total litres/km.
   // Start a fresh bar period once on upgrade; keep all main trip totals.
-  if(prefs.getInt("bar_calc_version",0)==BarAverage.VERSION)
-   bar.restore(prefs.getLong("bar_period_start",0),prefs.getLong("bar_block_count",0),saved("bar_volume"),saved("bar_distance"),saved("bar_partial_volume"),saved("bar_partial_distance"),saved("bar_partial_ms"));
+  synchronized(BAR_LOCK){
+   barGeneration=prefs.getLong("bar_reset_generation",0);
+   if(prefs.getInt("bar_calc_version",0)==BarAverage.VERSION)
+    bar.restore(prefs.getLong("bar_period_start",0),prefs.getLong("bar_block_count",0),saved("bar_volume"),saved("bar_distance"),saved("bar_partial_volume"),saved("bar_partial_distance"),saved("bar_partial_ms"));
+  }
   latest=prefs.getString("stag_latest","");
   if(intent!=null&&intent.getBooleanExtra("boot",false))bootReadyAt=SystemClock.elapsedRealtime()+12000;
   prefs.edit().remove("stag_at").remove("stag_rate").commit();
@@ -89,6 +115,8 @@ public final class StagMonitorService extends Service {
   throw new IOException("Нет ответа STAG");
  }
  private void publish(String state,boolean fresh){
+  synchronized(BAR_LOCK){
+  syncBarReset();
   FuelModel.Total t=model.total;
   if(!fresh)bar.breakContinuity();
   bar.expire(System.currentTimeMillis());
@@ -97,6 +125,7 @@ public final class StagMonitorService extends Service {
    .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest)
    .putInt("bar_calc_version",BarAverage.VERSION).putLong("bar_period_start",bar.start).putLong("bar_block_count",bar.count).putLong("bar_volume",Double.doubleToLongBits(bar.litres)).putLong("bar_distance",Double.doubleToLongBits(bar.metres)).putLong("bar_partial_volume",Double.doubleToLongBits(bar.partLitres)).putLong("bar_partial_distance",Double.doubleToLongBits(bar.partMetres)).putLong("bar_partial_ms",Double.doubleToLongBits(bar.partMs)).putLong("bar_idle_at",fresh&&bar.hourly(lastFrame)?lastFrame:0);
   long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
+  }
  }
  private void supervise(){
   int failures=0;long seenWake=wakeGeneration,clock=sleepClock(),retryAt=0;boolean blocked=false,wasAsleep=paused,probeUsed=false;
@@ -175,7 +204,10 @@ public final class StagMonitorService extends Service {
     double odometer=Double.longBitsToDouble(distanceValue instanceof Long?(Long)distanceValue:0L);
     long gaps=gapsValue instanceof Long?(Long)gapsValue:0L;
     int source=sourceValue instanceof Integer?(Integer)sourceValue:0;
-    bar.accept(System.currentTimeMillis(),lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,rate),speed,obd,source,gaps,odometer,s.mode);
+    synchronized(BAR_LOCK){
+     syncBarReset();
+     bar.accept(System.currentTimeMillis(),lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,rate),speed,obd,source,gaps,odometer,s.mode);
+    }
     trip.add(now,rate,s.mode,odometer,gaps,obd);
     latest=(s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
     byte[] line=("LIVE_OK "+model.total.frames+" uptime="+String.format(Locale.ROOT,"%.3f",now)+"\nFRAME cmd=94 len=109 CHECKSUM_OK hex="+hex+"\n").getBytes(StandardCharsets.UTF_8);

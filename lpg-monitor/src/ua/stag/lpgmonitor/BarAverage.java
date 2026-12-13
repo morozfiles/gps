@@ -24,7 +24,10 @@ final class BarAverage {
   breakContinuity();
  }
  static boolean current(long wall,long start){return start>0&&wall>=start&&wall-start<PERIOD_MS;}
- void expire(long wall){if(start!=0&&!current(wall,start)){start=0;count=0;litres=0;metres=0;partLitres=0;partMetres=0;partMs=0;breakContinuity();}}
+ // A manual reset also discards the unfinished block and its interval
+ // baseline. Never integrate an interval spanning the reset.
+ void reset(long wall){start=wall;count=0;litres=0;metres=0;partLitres=0;partMetres=0;partMs=0;breakContinuity();}
+ void expire(long wall){if(start!=0&&!current(wall,start))reset(0);}
  void breakContinuity(){prevAt=-1;idleSince=-1;prevLph=Double.NaN;prevSpeed=Double.NaN;prevMetres=Double.NaN;}
  void accept(long wall,long at,double lph,double speed,boolean valid,int source,long gaps,double odometer,int mode){
   expire(wall);

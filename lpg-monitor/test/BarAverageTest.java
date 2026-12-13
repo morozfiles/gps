@@ -43,6 +43,20 @@ public final class BarAverageTest {
   check(OverlayText.accumulated(4,50,9.2,true).equals("9.2 л/100 км"));
   check(OverlayText.accumulated(Double.NaN,Double.NaN,9.2,false).equals("9.2 л/100 км"));
   check(OverlayText.accumulated(Double.NaN,Double.NaN,Double.NaN,false).equals("— л/100 км"));
-  System.out.println("PASS: total litres/distance, idle fuel, weighted distance, partial persistence, 48h expiry and 3-minute idle");
+  // Reset during live reading, with an unfinished block and a large
+  // existing odometer. Only post-reset intervals enter the new period.
+  BarAverage reset=restore(b);
+  sample(reset,wall,7300000,4,50,100000);
+  sample(reset,wall,7301000,4,50,100014);
+  check(reset.partMs>0);
+  long newStart=wall+7301500;
+  reset.reset(newStart);
+  check(reset.start==newStart&&reset.count==0&&reset.litres==0&&reset.metres==0&&reset.partMs==0&&reset.partLitres==0&&reset.partMetres==0);
+  check(Double.isNaN(mean(reset,newStart)));
+  for(long t=7302000;t<=7332000;t+=1000)sample(reset,wall,t,4,50,100028+(t-7302000)*50/3600.0);
+  eq(mean(reset,wall+7332000),8);
+  BarAverage resetRestored=restore(reset);eq(mean(resetRestored,wall+7332000),8);
+  check(Double.isNaN(mean(resetRestored,newStart+BarAverage.PERIOD_MS)));
+  System.out.println("PASS: total litres/distance, idle fuel, weighted distance, partial persistence, manual reset and 48h expiry");
  }
 }
