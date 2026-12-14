@@ -23,6 +23,16 @@ public final class OverlayTextTest {
      ||OverlayText.indicatorColor(0)!=0xff919ba6||OverlayText.gasTextColor(10)!=0xffffffff
      ||OverlayText.gasTextColor(1)!=0xffb8b8b8)throw new AssertionError("fuel colors");
   eq(OverlayText.gasAccumulated(0,50,12.4,false,1,true),"12.4 л/100 км");
-  System.out.println("PASS: overlay formatting, units, stale readings, mode colors and paused gas value");
+  int selected=OverlayText.selectedFuel(10,1,true,0);
+  if(selected!=10||OverlayText.selectedFuel(10,1,true,5)!=10)throw new AssertionError("warmup");
+  selected=OverlayText.selectedFuel(selected,1,true,5.01);
+  if(selected!=1||OverlayText.selectedFuel(1,10,true,5)!=1||OverlayText.selectedFuel(1,10,false,30)!=1||OverlayText.selectedFuel(1,10,true,181)!=1||OverlayText.selectedFuel(1,0,true,30)!=1)throw new AssertionError("switch guards");
+  eq(OverlayText.selectedConsumption(selected,10,13.5,9.8,1.2,0,true),"9.8 л/100 км");
+  selected=OverlayText.selectedFuel(selected,10,true,5.01);
+  if(selected!=10)throw new AssertionError("gas threshold");
+  eq(OverlayText.selectedConsumption(selected,1,13.5,9.8,0,0,true),"13.5 л/100 км");
+  eq(OverlayText.selectedConsumption(selected,10,13.5,9.8,1.2,0,true),"1.2 л/ч");
+  if(OverlayText.selectedTextColor(1,1)!=0xffffffff||OverlayText.selectedTextColor(10,1)!=0xffb8b8b8)throw new AssertionError("brightness");
+  System.out.println("PASS: equal 5 km/h switching, warmup retention, independent averages and brightness");
  }
 }

@@ -32,6 +32,14 @@ final class OverlayText {
  static int indicatorMode(int mode,boolean fresh,int rpm){
   return fresh&&rpm>0&&(mode==1||mode==10)?mode:0;
  }
+ // Both fuel selections use the same strict movement threshold.
+ static int selectedFuel(int previous,int active,boolean speedFresh,double speed){
+  return speedFresh&&SpeedMux.speedOK(speed)&&speed>5&&(active==1||active==10)?active:previous==1?1:10;
+ }
+ static int selectedTextColor(int selected,int active){return selected==active?0xffffffff:0xffb8b8b8;}
+ static String selectedConsumption(int selected,int active,double gasMean,double petrolMean,double gasLph,double speed,boolean idle){
+  return selected==1?average(petrolMean):active==10?accumulated(gasLph,speed,gasMean,idle):average(gasMean);
+ }
  static int indicatorColor(int mode){return mode==10?0xff52e68a:mode==1?0xff429bff:0xff919ba6;}
  static int gasTextColor(int mode){return mode==10?0xffffffff:0xffb8b8b8;}
  static String unavailable(int mode){return mode==1?"— л/ч":mode==2?"— л/100 км  — л/ч":"— л/100 км";}

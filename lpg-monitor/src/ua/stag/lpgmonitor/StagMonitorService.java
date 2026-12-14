@@ -76,7 +76,7 @@ public final class StagMonitorService extends Service {
   }
  }
  private double petrolRate=Double.NaN,gasRate=Double.NaN;
- private int fuelMode,engineRpm;
+ private int fuelMode,engineRpm,trayFuel=10;
  // UI reset and service persistence share a lock. A frame already in flight
  // must never restore the erased totals from the previous period.
  static final Object BAR_LOCK=new Object();
@@ -148,6 +148,7 @@ public final class StagMonitorService extends Service {
   if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
   if(active)return START_STICKY;
   restoreTotals();
+  trayFuel=OverlayText.selectedFuel(prefs.getInt("bar_selected_fuel",10),0,false,Double.NaN);
   KloPrices.refresh(prefs);
   synchronized(BAR_LOCK){
    journey.restore(prefs.getBoolean("journey_started",false),prefs.getBoolean("journey_running",false),
@@ -200,6 +201,8 @@ public final class StagMonitorService extends Service {
    .putLong("stag_exposure",Double.doubleToLongBits(t.exposure)).putLong("stag_seconds",Double.doubleToLongBits(t.seconds)).putLong("stag_gaps",Double.doubleToLongBits(t.gapSeconds)).putLong("stag_gas_seconds",Double.doubleToLongBits(t.gasSeconds))
    .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest)
    .putInt("bar_calc_version",BarAverage.VERSION).putLong("bar_period_start",bar.start).putLong("bar_block_count",bar.count).putLong("bar_volume",Double.doubleToLongBits(bar.litres)).putLong("bar_distance",Double.doubleToLongBits(bar.metres)).putLong("bar_partial_volume",Double.doubleToLongBits(bar.partLitres)).putLong("bar_partial_distance",Double.doubleToLongBits(bar.partMetres)).putLong("bar_partial_ms",Double.doubleToLongBits(bar.partMs)).putLong("bar_idle_at",fresh&&bar.hourly(lastFrame)?lastFrame:0);
+  boolean trayChanged=prefs.getInt("bar_selected_fuel",10)!=trayFuel;
+  e.putInt("bar_selected_fuel",trayFuel);
   if(fresh)e.putInt("last_fuel_mode",fuelMode).putInt("last_engine_rpm",engineRpm);
   e.putLong("gas_display_rate",Double.doubleToLongBits(fresh?gasRate:Double.NaN))
    .putLong("petrol_live_lph",Double.doubleToLongBits(fresh?petrolRate:Double.NaN))
@@ -211,7 +214,7 @@ public final class StagMonitorService extends Service {
   e.putLong("fuel_total_gas",Double.doubleToLongBits(totals.gas))
    .putLong("fuel_total_petrol",Double.doubleToLongBits(totals.petrol));
   writeJourney(e);
-  long now=SystemClock.elapsedRealtime();if(!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
+  long now=SystemClock.elapsedRealtime();if(trayChanged||!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
   }
  }
  private void supervise(){
@@ -303,6 +306,7 @@ public final class StagMonitorService extends Service {
      bar.acceptGas(wall,lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),speed,obd,source,gaps,odometer,s.mode);
      petrolBar.acceptPetrol(wall,lastFrame,petrolRate,speed,obd,source,gaps,odometer,s.mode);
      if(!paused&&wakeGeneration==sessionGeneration){
+      trayFuel=OverlayText.selectedFuel(trayFuel,OverlayText.indicatorMode(s.mode,true,s.rpm),obd,speed);
       totals.accept(lastFrame,s.rpm,s.mode,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),petrolRate);
       double coef=FuelModel.effectiveCoefficient(Double.longBitsToDouble(prefs.getLong("gc_coef",0)));
       double pk=PetrolModel.multiplier(Double.longBitsToDouble(prefs.getLong("petrol_factor",Double.doubleToLongBits(1))));

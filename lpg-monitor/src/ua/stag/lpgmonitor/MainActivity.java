@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.40",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.41",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -119,7 +119,7 @@ public final class MainActivity extends Activity {
    e.commit();refresh();
   }).show();});
   button(details,"Очистить историю заправок").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Удалить историю заправок?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{prefs.edit().remove("fills").apply();refresh();}).show());
-  label(details,"Верхний ряд — газ, нижний — расчётный бензин. Слева мгновенные л/ч, посередине средние л/100 км, справа всего литров. Средние рассчитываются только по пробегу на соответствующем топливе (48 часов, включая стоянку). При смене топлива неактивный средний сохраняется без накопления. В трее только газ. Сброс среднего очищает оба средних, но не счётчики литров.",14);
+  label(details,"Верхний ряд — газ, нижний — расчётный бензин. Слева мгновенные л/ч, посередине средние л/100 км, справа всего литров. Средние рассчитываются только по пробегу на соответствующем топливе (48 часов, включая стоянку). При смене топлива неактивный средний сохраняется без накопления. В трее средний последнего выбранного топлива; переключение при скорости выше 5 км/ч. Сброс среднего очищает оба средних, но не счётчики литров.",14);
   refresh();
  }
  @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);KloPrices.refresh(prefs);restoreRequested();}
@@ -146,7 +146,7 @@ public final class MainActivity extends Activity {
  private void configureBar(){
   LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(22,8,22,8);
   CheckBox enabled=new CheckBox(this);enabled.setText("Показывать расход в верхней панели");enabled.setChecked(prefs.getBoolean("bar_enabled",false));panel.addView(enabled);
-  label(panel,"Средний расход газа: литры и пробег только в газовом режиме, включая стоянку. Зелёная точка — газ, синяя — бензин, серая — нет подтверждённого работающего двигателя. На бензине учёт газа приостановлен, последний средний расход отображается тусклее. Обновляется каждые 30 секунд достоверных данных, сброс через 48 часов. На л/ч переключается после 3 минут подтверждённой стоянки, при движении сразу обратно. При потере связи — последнее среднее. До 100 м учтённого пробега или первого блока — прочерки.",15);
+  label(panel,"Зелёное пламя LPG — газ, синяя колонка — бензин. Средний переключается на активное топливо только при достоверной скорости выше 5 км/ч. На прогреве или при потере связи сохраняется предыдущий выбранный показатель; неактивный средний тусклее. Обновляется каждые 30 секунд достоверных данных, сброс через 48 часов. На газе л/ч отображаются после 3 минут подтверждённой стоянки, при движении сразу обратно. При потере связи — последнее среднее. До 100 м учтённого пробега или первого блока — прочерки.",15);
   SeekBar x=barSlider(panel,"Положение по горизонтали",850,prefs.getInt("bar_x",185),0);
   SeekBar y=barSlider(panel,"Высота (центр текста)",140,prefs.getInt("bar_y",38),10);
   SeekBar font=barSlider(panel,"Размер шрифта",53,prefs.getInt("bar_font",28),12);
