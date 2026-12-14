@@ -80,14 +80,25 @@ class GoogleDrMapActivity:Activity() {
     private var fytLeftColumn:LinearLayout?=null
     private var fytSpeedBadge:LinearLayout?=null
     private var fytRightControls:LinearLayout?=null
-    private var paddedGuidance:Boolean?=null
+    private val fytRoutePreview:Boolean get()=widescreen && !active &&
+        candidates.isNotEmpty() && !pickingOrigin && !pickingDestination
+    private var paddedMode:Int?=null
     private fun updateMapPadding(){
         val google=map?:return
-        val compact=widescreen && active
-        if(paddedGuidance==compact)return
-        paddedGuidance=compact
-        if(compact)google.setPadding(fytGuidanceWidth()+dp(24),0,dp(12),dp(12))
-        else google.setPadding(0,dp(if(widescreen)86 else 155),0,dp(if(widescreen)176 else 229))
+        val mode=when {
+            widescreen && active -> 2
+            fytRoutePreview -> 1
+            else -> 0
+        }
+        if(paddedMode==mode)return
+        paddedMode=mode
+        when(mode){
+            2 -> google.setPadding(fytGuidanceWidth()+dp(24),0,dp(12),dp(12))
+            // Reserve the left panels and the existing right-side controls.
+            // Fit route geometry inside the remaining right-hand map viewport.
+            1 -> google.setPadding(fytGuidanceWidth()+dp(24),dp(12),dp(108),dp(16))
+            else -> google.setPadding(0,dp(if(widescreen)86 else 155),0,dp(if(widescreen)176 else 229))
+        }
     }
     private val searchPrefs by lazy { SearchPlacesPrefs(applicationContext) }
     private val startupProbe by lazy { StartupPositionProbe(this) { onApproximateStartupFix(it) } }
@@ -676,7 +687,7 @@ class GoogleDrMapActivity:Activity() {
             google.uiSettings.isCompassEnabled=true
             google.uiSettings.isZoomControlsEnabled=false
             // Keep Google logo/attributions visible ABOVE the route panel.
-            paddedGuidance=null
+            paddedMode=null
             updateMapPadding()
             google.setOnMapClickListener {
                 selectMapPoint(it.latitude,it.longitude,"Точка на карте")
@@ -1442,7 +1453,7 @@ class GoogleDrMapActivity:Activity() {
         updateButtons()
         saveRouteSession(false)
     }
-    /** Planning mode: show the complete selected route from start to finish. */
+    /** Planning mode: show all FYT alternatives from start to finish. */
     private fun orientRoutePreview(route:RoutingEngine.Route) {
         fitRoute(route)
     }
@@ -1456,7 +1467,9 @@ class GoogleDrMapActivity:Activity() {
         }
         if(route.points.size<2)return
         val builder=LatLngBounds.Builder()
-        for(p in route.points)builder.include(LatLng(p.lat,p.lon))
+        val shown=if(fytRoutePreview)candidates else listOf(route)
+        for(alternative in shown)
+            for(p in alternative.points)builder.include(LatLng(p.lat,p.lon))
         val bounds=builder.build()
         val request=++routePreviewRequest
         // The explicit map dimensions make this safe even on a freshly
@@ -1467,10 +1480,13 @@ class GoogleDrMapActivity:Activity() {
             val width=mapView.width
             val height=mapView.height
             if(width<=0 || height<=0)return@post
-            // Google Maps bounds updates reset bearing and tilt to zero.
-            // Map padding already reserves space for the route/HUD panels.
-            google.animateCamera(CameraUpdateFactory.newLatLngBounds(
-                bounds,width,height,dp(48)),750,null)
+            // The right-hand padded viewport keeps all alternatives visible
+            // even when switching the highlighted route. No change to driving.
+            updateMapPadding()
+            val update=if(fytRoutePreview)
+                CameraUpdateFactory.newLatLngBounds(bounds,dp(24))
+                else CameraUpdateFactory.newLatLngBounds(bounds,width,height,dp(48))
+            google.animateCamera(update,750,null)
         }
     }
 
@@ -1583,7 +1599,7 @@ class GoogleDrMapActivity:Activity() {
         maneuverCard.visibility=if(active)View.VISIBLE else View.GONE
         tripRow.visibility=if(active)View.VISIBLE else View.GONE
         if(widescreen){
-            // Live guidance uses the left 46%; route preview keeps its layout.
+            // Both guidance and route selection use a compact left column.
             status.visibility=if(active)View.GONE else View.VISIBLE
             direction.visibility=if(active)View.GONE else View.VISIBLE
             hardwareStatus.visibility=if(active)View.GONE else View.VISIBLE
@@ -1596,13 +1612,13 @@ class GoogleDrMapActivity:Activity() {
             val column=fytLeftColumn
             val params=column?.layoutParams as? FrameLayout.LayoutParams
             if(params!=null){
-                params.width=if(active)fytGuidanceWidth() else fytPanelWidth()
+                params.width=if(active || fytRoutePreview)fytGuidanceWidth() else fytPanelWidth()
                 params.setMargins(dp(if(active)12 else 18),0,dp(12),dp(12))
                 column.layoutParams=params
             }
             fytTopPanel?.let { panel ->
                 val topParams=panel.layoutParams as FrameLayout.LayoutParams
-                topParams.width=if(active)fytGuidanceWidth() else fytPanelWidth()
+                topParams.width=if(active || fytRoutePreview)fytGuidanceWidth() else fytPanelWidth()
                 topParams.leftMargin=dp(if(active)12 else 18)
                 panel.layoutParams=topParams
             }
