@@ -28,7 +28,7 @@ internal object GuidanceCameraAnchor {
     /** Near the lower edge, with enough room for the arrow itself. */
     fun rightMarkerY(viewHeight:Int,clearance:Int):Int {
         if(viewHeight<=0)return 0
-        return min(viewHeight*0.88,(viewHeight-clearance.coerceAtLeast(0)).toDouble())
+        return min(viewHeight*0.86,(viewHeight-clearance.coerceAtLeast(0)).toDouble())
             .coerceIn(0.0,viewHeight.toDouble()).roundToInt()
     }
 
