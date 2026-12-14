@@ -45,6 +45,11 @@ import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.android.gms.maps.model.Polyline
 import com.google.android.gms.maps.model.PolylineOptions
+import com.google.android.libraries.places.api.Places
+import com.google.android.libraries.places.api.model.Place
+import com.google.android.libraries.places.api.model.CircularBounds
+import com.google.android.libraries.places.api.model.RectangularBounds
+import com.google.android.libraries.places.api.net.SearchByTextRequest
 import java.util.Locale
 import java.util.Date
 import java.text.SimpleDateFormat
@@ -72,7 +77,7 @@ class GoogleDrMapActivity:Activity() {
             pickingOrigin=false
             pickingDestination=false
             searchField.setText(query)
-            search()
+            search(forceAddress=true)
         }
         if(active)AlertDialog.Builder(this).setTitle("Новая точка назначения")
             .setMessage("Заменить текущий маршрут новой целью?")
@@ -110,6 +115,7 @@ class GoogleDrMapActivity:Activity() {
         val google=map?:return
         val mode=when {
             widescreen && active -> 2
+            placesShowing && widescreen -> 3
             fytRoutePreview -> 1
             else -> 0
         }
@@ -130,6 +136,7 @@ class GoogleDrMapActivity:Activity() {
             // Reserve the left panels and the existing right-side controls.
             // Fit route geometry inside the remaining right-hand map viewport.
             1 -> google.setPadding(fytGuidanceWidth()+dp(24),dp(12),dp(108),dp(16))
+            3 -> google.setPadding(fytPanelWidth()+dp(30),dp(12),dp(72),dp(16))
             else -> google.setPadding(0,dp(if(widescreen)86 else 155),0,dp(if(widescreen)176 else 229))
         }
     }
@@ -142,6 +149,24 @@ class GoogleDrMapActivity:Activity() {
     private lateinit var searchField:EditText
     private lateinit var searchBar:LinearLayout
     private var searchPopup:PopupWindow?=null
+    private val placesClient by lazy {
+        require(BuildConfig.GOOGLE_PLACES_KEY.isNotBlank()){"Ключ Places не настроен"}
+        if(!Places.isInitialized())Places.initializeWithNewPlacesApiEnabled(
+            applicationContext,BuildConfig.GOOGLE_PLACES_KEY,Locale("uk","UA"))
+        Places.createClient(applicationContext)
+    }
+    private val placesQuota by lazy { PlacesSearchQuota(applicationContext) }
+    private lateinit var placePanel:LinearLayout
+    private lateinit var placeRows:LinearLayout
+    private lateinit var placeTitle:TextView
+    private lateinit var placeRepeat:Button
+    private val placeMarkers=mutableListOf<Marker>()
+    private val placesShowing:Boolean get()=::placePanel.isInitialized &&
+        placePanel.visibility==View.VISIBLE
+    private var placeQuery=""
+    private var placeLoading=false
+    private var placeMapMoved=false
+    private data class PlaceHit(val name:String,val address:String,val point:LatLng)
     private val voiceSearchRequestCode=8106
     private lateinit var tripRow:LinearLayout
     private lateinit var bottomPanel:LinearLayout
@@ -405,13 +430,13 @@ class GoogleDrMapActivity:Activity() {
         val microphone=button("🎙",glassButton,lightText){startVoiceSearch()}
         microphone.setOnLongClickListener { chooseVoiceLanguage();true }
         microphone.textSize=22f
-        microphone.contentDescription="Голосовой поиск адреса"
+        microphone.contentDescription="Голосовой поиск адреса или места"
         searchBar.addView(microphone,LinearLayout.LayoutParams(dp(46),dp(46)).apply {
             marginStart=dp(8);marginEnd=dp(10)
         })
         val searchIcon=button("⌕",glassButton,lightText){search()}
         searchIcon.textSize=25f
-        searchIcon.contentDescription="Найти адрес"
+        searchIcon.contentDescription="Найти адрес или место"
         searchBar.addView(searchIcon,LinearLayout.LayoutParams(dp(46),dp(46)))
         maneuverGlyph=TextView(this).apply {
             text="↑";textSize=36f;setTextColor(Color.WHITE)
@@ -442,9 +467,41 @@ class GoogleDrMapActivity:Activity() {
             visibility=View.GONE
             textSize=14f
         }
+        placeTitle=TextView(this).apply{
+            setTextColor(lightText);textSize=15f;setTypeface(null,Typeface.BOLD)
+            maxLines=2
+        }
+        placeRepeat=button("Искать в этой области",blue,lightText){
+            searchField.setText(placeQuery)
+            search(areaOnly=true)
+        }.apply{visibility=View.GONE;textSize=15f}
+        placeRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val placeScroll=ScrollView(this).apply{
+            isFillViewport=false
+            addView(placeRows,ScrollView.LayoutParams(-1,-2))
+        }
+        placePanel=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            background=rounded(dark,16)
+            setPadding(dp(10),dp(6),dp(10),dp(6))
+            elevation=dp(7).toFloat()
+            visibility=View.GONE
+            addView(LinearLayout(this@GoogleDrMapActivity).apply{
+                gravity=Gravity.CENTER_VERTICAL
+                addView(placeTitle,LinearLayout.LayoutParams(0,-2,1f))
+                addView(button("✕",glassButton,lightText){
+                    ++searchRequest
+                    clearPlaceResults()
+                },LinearLayout.LayoutParams(dp(44),dp(44)))
+            })
+            addView(placeRepeat,LinearLayout.LayoutParams(-1,dp(44)))
+            addView(placeScroll,LinearLayout.LayoutParams(-1,
+                dp((resources.configuration.screenHeightDp*0.32).toInt().coerceIn(110,330))))
+        }
         val top=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             addView(searchBar,LinearLayout.LayoutParams(-1,dp(58)))
+            addView(placePanel,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
             addView(maneuverCard,LinearLayout.LayoutParams(-1,-2).apply {
                 topMargin=dp(10)
             })
@@ -740,7 +797,11 @@ class GoogleDrMapActivity:Activity() {
                 selectMapPoint(poi.latLng.latitude,poi.latLng.longitude,poi.name)
             }
             google.setOnMarkerClickListener { marker ->
-                if(!active && (pickingOrigin || pickingDestination)){
+                val hit=marker.tag as? PlaceHit
+                if(hit!=null){
+                    choosePlace(hit)
+                    true
+                }else if(!active && (pickingOrigin || pickingDestination)){
                     selectMapPoint(marker.position.latitude,marker.position.longitude,
                         marker.title?:"Точка на карте")
                     true
@@ -751,8 +812,16 @@ class GoogleDrMapActivity:Activity() {
                 if(index>=0 && !active && !pickingOrigin && !pickingDestination)chooseRoute(index)
             }
             google.setOnCameraMoveStartedListener { reason ->
-                if(reason==GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE)
+                if(reason==GoogleMap.OnCameraMoveStartedListener.REASON_GESTURE){
                     followCar=false
+                    if(placesShowing){
+                        placeMapMoved=true
+                    }
+                }
+            }
+            google.setOnCameraIdleListener {
+                if(placesShowing && placeMapMoved && !placeLoading)
+                    placeRepeat.visibility=View.VISIBLE
             }
             updateOriginMarker()
             val snapshot=restoredSnapshot
@@ -1125,7 +1194,8 @@ class GoogleDrMapActivity:Activity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun search(voice:List<String> = emptyList()) {
+    private fun search(voice:List<String> = emptyList(),areaOnly:Boolean=false,
+                       forceAddress:Boolean=false) {
         searchPopup?.dismiss()
         val term=searchField.text.toString().trim()
         if(term.length<3){showError("Введи название или адрес");return}
@@ -1134,8 +1204,7 @@ class GoogleDrMapActivity:Activity() {
         val keyboard=getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         keyboard.hideSoftInputFromWindow(searchField.windowToken,0)
         searchField.clearFocus()
-        // Android's on-device/network geocoder is used; no OSM/Photon map or
-        // search results are rendered, and no extra paid Places API is needed.
+        // Coordinates and imported map links keep the established exact-address path.
         val coordinate=Regex("""^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$""")
             .matchEntire(term)
         if(coordinate!=null) {
@@ -1147,6 +1216,16 @@ class GoogleDrMapActivity:Activity() {
                 return
             }
         }
+        if(!forceAddress && !active && map!=null){
+            searchPlaces(term,voice,request,areaOnly)
+            return
+        }
+        clearPlaceResults()
+        searchAddress(term,voice,request)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun searchAddress(term:String,voice:List<String>,request:Int){
         geocodeWorker.execute {
             val result=runCatching {
                 require(Geocoder.isPresent()){"Системный поиск адресов недоступен"}
@@ -1198,6 +1277,148 @@ class GoogleDrMapActivity:Activity() {
             }
         }
     }
+    private fun clearPlaceResults(){
+        placeMarkers.forEach{it.remove()}
+        placeMarkers.clear()
+        placeQuery=""
+        placeLoading=false
+        placeMapMoved=false
+        if(::placePanel.isInitialized){
+            placeRows.removeAllViews()
+            placeRepeat.visibility=View.GONE
+            placePanel.visibility=View.GONE
+            updateMapPadding()
+        }
+    }
+
+    private fun choosePlace(hit:PlaceHit){
+        val query=placeQuery
+        if(query.isNotBlank())searchPrefs.remember(query)
+        selectMapPoint(hit.point.latitude,hit.point.longitude,
+            if(hit.address.isBlank())hit.name else hit.name+" · "+hit.address)
+    }
+
+    private fun searchPlaces(term:String,voice:List<String>,request:Int,areaOnly:Boolean){
+        val google=map?:return
+        val visibleBounds=google.projection.visibleRegion.latLngBounds
+        val center=google.cameraPosition.target
+        val useArea=areaOnly || !followCar
+        val fix=bestPositionForMap(SystemClock.elapsedRealtime())
+        val nearby=if(!useArea && fix!=null &&
+            RoutingEngine.valid(RoutingEngine.Point(fix.lat,fix.lon)))
+            LatLng(fix.lat,fix.lon) else center
+        val quotaError=placesQuota.reserve()
+        if(quotaError!=null){showError(quotaError);return}
+        clearPlaceResults()
+        followCar=false
+        placeQuery=term
+        placeLoading=true
+        placeTitle.text="Ищу: "+term
+        placePanel.visibility=View.VISIBLE
+        updateMapPadding()
+        val task=runCatching {
+            // Only Pro fields: no paid ratings, opening hours, photos or details calls.
+            val builder=SearchByTextRequest.builder(term,listOf(
+                Place.Field.ID,Place.Field.DISPLAY_NAME,Place.Field.FORMATTED_ADDRESS,
+                Place.Field.LOCATION)).setMaxResultCount(20)
+            if(useArea){
+                builder.setLocationRestriction(RectangularBounds.newInstance(
+                    visibleBounds.southwest,visibleBounds.northeast))
+            }else{
+                builder.setLocationBias(CircularBounds.newInstance(nearby,15000.0))
+            }
+            placesClient.searchByText(builder.build())
+        }.getOrElse{
+            placeLoading=false
+            placeTitle.text="Places недоступен"
+            placeRepeat.visibility=View.VISIBLE
+            showError("Поиск Google недоступен. Проверь подключение и ключ Places.")
+            return
+        }
+        task.addOnSuccessListener(this){response->
+            if(request!=searchRequest || isFinishing || isDestroyed || active)
+                return@addOnSuccessListener
+            placeLoading=false
+            val reference=if(useArea)center else nearby
+            val hits=response.places.mapNotNull{place->
+                val point=place.location?:return@mapNotNull null
+                if(useArea && !visibleBounds.contains(point))return@mapNotNull null
+                PlaceHit(place.displayName?:place.formattedAddress?:"Место",
+                    place.formattedAddress.orEmpty(),point)
+            }.distinctBy{Pair(it.point,it.name)}.sortedBy{
+                RoutingEngine.meters(RoutingEngine.Point(reference.latitude,reference.longitude),
+                    RoutingEngine.Point(it.point.latitude,it.point.longitude))
+            }
+            if(hits.isEmpty()){
+                if(!useArea && !placeMapMoved){
+                    clearPlaceResults()
+                    searchAddress(term,voice,request)
+                }else{
+                    placeTitle.text="В этой области ничего не найдено"
+                    placeRepeat.visibility=View.VISIBLE
+                }
+                return@addOnSuccessListener
+            }
+            placeTitle.text="Найдено: "+hits.size
+            searchPrefs.remember(term)
+            hits.forEachIndexed{index,hit->
+                val metres=RoutingEngine.meters(
+                    RoutingEngine.Point(reference.latitude,reference.longitude),
+                    RoutingEngine.Point(hit.point.latitude,hit.point.longitude))
+                google.addMarker(MarkerOptions().position(hit.point)
+                    .title(hit.name).snippet(hit.address)
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED))
+                    .zIndex(10f))?.let{marker->marker.tag=hit;placeMarkers.add(marker)}
+                val row=LinearLayout(this).apply{
+                    orientation=LinearLayout.VERTICAL
+                    setPadding(dp(8),dp(8),dp(8),dp(8))
+                    setBackgroundColor(if(index%2==0)glassButton else dark)
+                    isClickable=true
+                    setOnClickListener{choosePlace(hit)}
+                    addView(TextView(this@GoogleDrMapActivity).apply{
+                        text=(index+1).toString()+". "+hit.name
+                        textSize=16f;setTextColor(lightText);setTypeface(null,Typeface.BOLD)
+                    })
+                    addView(TextView(this@GoogleDrMapActivity).apply{
+                        text=formatDistance(metres)+(if(useArea)" от центра карты" else " от тебя")+
+                            (if(hit.address.isNotBlank())" · "+hit.address else "")
+                        textSize=13f;setTextColor(mutedText);maxLines=3
+                    })
+                }
+                placeRows.addView(row,LinearLayout.LayoutParams(-1,-2))
+            }
+            placeRepeat.visibility=if(placeMapMoved)View.VISIBLE else View.GONE
+            if(!useArea && !placeMapMoved){
+                mapView.post{
+                    if(request!=searchRequest || !placesShowing || placeMapMoved || active)
+                        return@post
+                    runCatching{
+                        if(hits.size==1)google.animateCamera(
+                            CameraUpdateFactory.newLatLngZoom(hits.first().point,16f))
+                        else{
+                            val bounds=LatLngBounds.Builder()
+                            hits.forEach{bounds.include(it.point)}
+                            google.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(),dp(32)))
+                        }
+                    }
+                }
+            }
+        }.addOnFailureListener(this){
+            if(request!=searchRequest || isFinishing || isDestroyed || active)
+                return@addOnFailureListener
+            placeLoading=false
+            placeTitle.text="Google не вернул результаты"
+            placeRepeat.visibility=View.VISIBLE
+            // No automatic retries or extra billed calls. Address search is
+            // still available via the existing geocoder when Places is unavailable.
+            if(!useArea && !placeMapMoved){
+                clearPlaceResults()
+                searchAddress(term,voice,request)
+                Toast.makeText(this,"Places недоступен, ищу адрес",Toast.LENGTH_LONG).show()
+            }else showError("Поиск в области не выполнен. Проверь сеть и квоту Places.")
+        }
+    }
+
     private fun loadManualOrigin():RoutingEngine.Point? {
         if(!originPrefs.contains("lat") || !originPrefs.contains("lon"))return null
         val point=RoutingEngine.Point(
@@ -1247,6 +1468,7 @@ class GoogleDrMapActivity:Activity() {
     private fun enterDestinationMode(){
         if(active)return
         ++searchRequest
+        clearPlaceResults()
         pickingOrigin=false
         pickingDestination=true
         followCar=false
@@ -1260,6 +1482,7 @@ class GoogleDrMapActivity:Activity() {
     private fun enterOriginMode(){
         if(active)return
         ++searchRequest
+        clearPlaceResults()
         pickingDestination=false
         pickingOrigin=true
         followCar=false
@@ -1307,6 +1530,7 @@ class GoogleDrMapActivity:Activity() {
             }.setNegativeButton("Отмена",null).show()
     }
     private fun selectMapPoint(lat:Double,lon:Double,label:String){
+        clearPlaceResults()
         closeSearchForMap()
         if(pickingOrigin)selectOrigin(lat,lon)
         else selectDestination(lat,lon,label)
@@ -1677,7 +1901,10 @@ class GoogleDrMapActivity:Activity() {
         startButton.visibility=if(!active && candidates.isNotEmpty())View.VISIBLE else View.GONE
         stopButton.visibility=if(active)View.VISIBLE else View.GONE
         routesRow.visibility=if(!active && candidates.isNotEmpty())View.VISIBLE else View.GONE
-        if(active)searchPopup?.dismiss()
+        if(active){
+            searchPopup?.dismiss()
+            if(placesShowing){++searchRequest;clearPlaceResults()}
+        }
         searchBar.visibility=if(active)View.GONE else View.VISIBLE
         maneuverCard.visibility=if(active)View.VISIBLE else View.GONE
         tripRow.visibility=if(active)View.VISIBLE else View.GONE
@@ -2529,6 +2756,7 @@ class GoogleDrMapActivity:Activity() {
                 !AirAlerts.autoNavigationAlertActive())
     }
     private fun centerOnCar(){
+        if(placesShowing){++searchRequest;clearPlaceResults()}
         followCar=true
         val fix=manualPreviewFix()?:latestDisplayed?:State.navFix?:State.approximateFix
         val route=candidates.getOrNull(chosen)

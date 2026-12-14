@@ -47,8 +47,8 @@ android {
             "FYT 7870 Google Nav 2" else "FYT 7870 Google Nav"
         minSdk = 31
         targetSdk = 35
-        versionCode = 102
-        versionName = "0.13.50-fyt-obd-share"
+        versionCode = 103
+        versionName = "0.13.51-fyt-obd-share"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Dedicated FYT keys take precedence. Phone keys serve only as a build
         // fallback and MUST be separately allowlisted for this package/signature.
@@ -57,6 +57,7 @@ android {
         val routesKey=(System.getenv("GOOGLE_ROUTES_FYT7870_KEY") ?: "")
             .ifBlank { System.getenv("GOOGLE_ROUTES_API_KEY") ?: "" }
         manifestPlaceholders["googleMapsApiKey"] = mapsKey
+        buildConfigField("String", "GOOGLE_PLACES_KEY", "\""+mapsKey+"\"")
         buildConfigField("boolean", "GOOGLE_MAPS_CONFIGURED",
             mapsKey.isNotBlank().toString())
         buildConfigField("String", "GOOGLE_ROUTES_KEY", "\""+routesKey+"\"")
@@ -75,6 +76,8 @@ android {
 dependencies {
     implementation("com.google.android.gms:play-services-location:21.4.0")
     implementation("com.google.android.gms:play-services-maps:20.0.0")
+    implementation("com.google.android.libraries.places:places:4.4.1")
+    implementation("com.google.android.material:material:1.12.0")
     implementation("org.mapsforge:mapsforge-map-android:0.25.0")
     implementation("org.mapsforge:mapsforge-map-reader:0.25.0")
     implementation("org.mapsforge:mapsforge-themes:0.25.0")
