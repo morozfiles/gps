@@ -385,6 +385,7 @@ class GoogleDrMapActivity:Activity() {
         }
         searchBar.addView(searchField,LinearLayout.LayoutParams(0,dp(54),1f))
         val microphone=button("🎙",glassButton,lightText){startVoiceSearch()}
+        microphone.setOnLongClickListener { chooseVoiceLanguage();true }
         microphone.textSize=22f
         microphone.contentDescription="Голосовой поиск адреса"
         searchBar.addView(microphone,LinearLayout.LayoutParams(dp(46),dp(46)).apply {
@@ -1056,6 +1057,14 @@ class GoogleDrMapActivity:Activity() {
      * recorder in this app; the recognised address goes into normal search.
      */
     @Suppress("DEPRECATION")
+    private fun chooseVoiceLanguage(){
+        if(active)return
+        AlertDialog.Builder(this).setTitle("Язык голосового поиска")
+            .setItems(arrayOf("Українська","Русский","English")){_,n->
+                startVoiceSearch(listOf("uk-UA","ru-RU","en-US")[n])
+            }.setNegativeButton("Отмена",null).show()
+    }
+
     private fun startVoiceSearch(language:String="uk-UA"){
         if(active)return
         searchPopup?.dismiss()
@@ -1067,10 +1076,10 @@ class GoogleDrMapActivity:Activity() {
             // Optional on newer recognizers; Android 13 providers may ignore these.
             putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION",true)
             putStringArrayListExtra("android.speech.extra.LANGUAGE_DETECTION_ALLOWED_LANGUAGES",
-                arrayListOf("uk-UA","ru-RU"))
+                arrayListOf("uk-UA","ru-RU","en-US"))
             putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH","balanced")
             putStringArrayListExtra("android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES",
-                arrayListOf("uk-UA","ru-RU"))
+                arrayListOf("uk-UA","ru-RU","en-US"))
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,8)
             putExtra(RecognizerIntent.EXTRA_PROMPT,
                 "Назови адрес или место назначения")
@@ -1089,7 +1098,7 @@ class GoogleDrMapActivity:Activity() {
         val words=data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             ?.map{it.trim()}?.filter{it.isNotBlank()}?.distinct().orEmpty()
         if(words.isEmpty()){
-            showError("Адрес не распознан — попробуй ещё раз")
+            chooseVoiceLanguage()
             return
         }
         searchField.setText(words.first())
@@ -1126,7 +1135,7 @@ class GoogleDrMapActivity:Activity() {
                 val queries=(if(voice.isEmpty())listOf(term) else voice.take(5))
                 val found=mutableListOf<android.location.Address>()
                 for(query in queries){
-                    for(lang in listOf("uk","ru")){
+                    for(lang in listOf("uk","ru","en")){
                         val matches=runCatching {
                             Geocoder(this,Locale(lang,"UA"))
                                 .getFromLocationName(query,7).orEmpty()
@@ -1146,8 +1155,8 @@ class GoogleDrMapActivity:Activity() {
                     if(addresses.isEmpty()){
                         if(voice.isNotEmpty()) AlertDialog.Builder(this)
                             .setTitle("Адрес не найден")
-                            .setItems(arrayOf("Повторить на украинском","Повторить на русском")){_,n->
-                                startVoiceSearch(if(n==0)"uk-UA" else "ru-RU")
+                            .setItems(arrayOf("Повторить на украинском","Повторить на русском","Repeat in English")){_,n->
+                                startVoiceSearch(listOf("uk-UA","ru-RU","en-US")[n])
                             }.setNegativeButton("Отмена",null).show()
                         else showError("Ничего не найдено. Укажи точку на карте.")
                         return@fold
