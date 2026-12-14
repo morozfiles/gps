@@ -74,6 +74,21 @@ class GoogleDrMapActivity:Activity() {
      * across the various 1024x600, 1280x720 and high-density panels. */
     private fun fytPanelWidth():Int=dp(
         (resources.configuration.screenWidthDp-120).coerceIn(300,560))
+    private fun fytGuidanceWidth():Int=dp(
+        GuidanceCameraAnchor.panelWidth(resources.configuration.screenWidthDp))
+    private var fytTopPanel:LinearLayout?=null
+    private var fytLeftColumn:LinearLayout?=null
+    private var fytSpeedBadge:LinearLayout?=null
+    private var fytRightControls:LinearLayout?=null
+    private var paddedGuidance:Boolean?=null
+    private fun updateMapPadding(){
+        val google=map?:return
+        val compact=widescreen && active
+        if(paddedGuidance==compact)return
+        paddedGuidance=compact
+        if(compact)google.setPadding(fytGuidanceWidth()+dp(24),0,dp(12),dp(12))
+        else google.setPadding(0,dp(if(widescreen)86 else 155),0,dp(if(widescreen)176 else 229))
+    }
     private val searchPrefs by lazy { SearchPlacesPrefs(applicationContext) }
     private val startupProbe by lazy { StartupPositionProbe(this) { onApproximateStartupFix(it) } }
     private var restoredSnapshot:PhoneRouteSession.Snapshot?=null
@@ -390,6 +405,7 @@ class GoogleDrMapActivity:Activity() {
             setMargins(dp(if(widescreen)18 else 12),dp(9),dp(12),0)
         }
         root.addView(top,topParams)
+        if(widescreen)fytTopPanel=top
 
         val rightControls=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL
@@ -477,6 +493,7 @@ class GoogleDrMapActivity:Activity() {
             topMargin=dp(11)
         }
         rightControls.addView(speedBadge,speedParams)
+        if(widescreen){fytSpeedBadge=speedBadge;fytRightControls=rightControls}
         val rightParams=FrameLayout.LayoutParams(-2,-2,Gravity.RIGHT or Gravity.TOP).apply {
             setMargins(0,dp(if(widescreen)93 else 145),dp(14),0)
         }
@@ -539,6 +556,7 @@ class GoogleDrMapActivity:Activity() {
         remainingValue=tripCell("Осталось")
         speedValue=tripCell("км/ч")
         if(!widescreen)bottom.addView(tripRow)
+        else (speedValue.parent as View).visibility=View.GONE
         routeOptions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
         routesRow=HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled=false
@@ -564,17 +582,20 @@ class GoogleDrMapActivity:Activity() {
         val action2=LinearLayout.LayoutParams(0,dp(49),1f).apply{leftMargin=dp(8)}
         actions.addView(startButton,action2)
         if(widescreen){
-            // One compact bottom HUD: [Finish] [ETA] [Remaining] [Speed].
+            // Compact left HUD: [Finish] [ETA] [Remaining]. Speed is above it.
             // The turn instructions remain in the floating top card.
             fytGuidanceRow=LinearLayout(this).apply {
                 orientation=LinearLayout.HORIZONTAL
                 gravity=Gravity.CENTER_VERTICAL
                 visibility=View.GONE
                 tag="fytGuidanceRow"
-                addView(stopButton,LinearLayout.LayoutParams(dp(142),dp(50)).apply{
-                    rightMargin=dp(14)
+                stopButton.minWidth=0
+                stopButton.setMinimumWidth(0)
+                stopButton.setPadding(dp(5),0,dp(5),0)
+                addView(stopButton,LinearLayout.LayoutParams(0,dp(50),1.2f).apply{
+                    rightMargin=dp(6)
                 })
-                addView(tripRow,LinearLayout.LayoutParams(0,dp(53),1f))
+                addView(tripRow,LinearLayout.LayoutParams(0,dp(53),2f))
             }
             bottom.addView(fytGuidanceRow,LinearLayout.LayoutParams(-1,dp(53)))
         }else {
@@ -585,7 +606,7 @@ class GoogleDrMapActivity:Activity() {
             if(widescreen)fytPanelWidth() else -1,-2,Gravity.BOTTOM or Gravity.LEFT).apply {
             setMargins(dp(if(widescreen)18 else 12),0,dp(12),dp(12))
         }
-        root.addView(bottom,bottomParams)
+        if(!widescreen)root.addView(bottom,bottomParams)
         if(widescreen) {
             // Restore the three useful route/status notices ABOVE the compact
             // one-row Finish / ETA / Remaining / Speed bar.
@@ -612,12 +633,17 @@ class GoogleDrMapActivity:Activity() {
             notice.addView(fytNoticeStatus)
             notice.addView(fytNoticeDirection)
             notice.addView(fytNoticeHardware)
-            // The bottom navigation bar is 53dp + margins. A separate
-            // translucent banner sits directly above without making it tall.
-            root.addView(notice,FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,-2,Gravity.BOTTOM).apply {
-                setMargins(dp(12),0,dp(12),dp(75))
-            })
+            // Keep speed, notices and trip actions in one measured column.
+            // Its height follows the actual text, so panels cannot overlap.
+            val column=LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL
+                addView(notice,LinearLayout.LayoutParams(-1,-2).apply {
+                    bottomMargin=dp(5)
+                })
+                addView(bottom,LinearLayout.LayoutParams(-1,-2))
+            }
+            root.addView(column,bottomParams)
+            fytLeftColumn=column
             fytNoticeBanner=notice
         }
         setContentView(root)
@@ -650,7 +676,8 @@ class GoogleDrMapActivity:Activity() {
             google.uiSettings.isCompassEnabled=true
             google.uiSettings.isZoomControlsEnabled=false
             // Keep Google logo/attributions visible ABOVE the route panel.
-            google.setPadding(0,dp(if(widescreen)86 else 155),0,dp(if(widescreen)176 else 229))
+            paddedGuidance=null
+            updateMapPadding()
             google.setOnMapClickListener {
                 selectMapPoint(it.latitude,it.longitude,"Точка на карте")
             }
@@ -1556,8 +1583,7 @@ class GoogleDrMapActivity:Activity() {
         maneuverCard.visibility=if(active)View.VISIBLE else View.GONE
         tripRow.visibility=if(active)View.VISIBLE else View.GONE
         if(widescreen){
-            // Widen only the live-guidance HUD. Route preview stays narrow,
-            // leaving the map and destination selection unobstructed.
+            // Live guidance uses the left 46%; route preview keeps its layout.
             status.visibility=if(active)View.GONE else View.VISIBLE
             direction.visibility=if(active)View.GONE else View.VISIBLE
             hardwareStatus.visibility=if(active)View.GONE else View.VISIBLE
@@ -1567,14 +1593,31 @@ class GoogleDrMapActivity:Activity() {
             regularActions.visibility=if(active || destination==null)View.GONE else View.VISIBLE
             bottomPanel.setPadding(dp(14),dp(if(active)6 else 9),
                 dp(14),dp(if(active)6 else 10))
-            val params=bottomPanel.layoutParams as? FrameLayout.LayoutParams
+            val column=fytLeftColumn
+            val params=column?.layoutParams as? FrameLayout.LayoutParams
             if(params!=null){
-                params.width=if(active)FrameLayout.LayoutParams.MATCH_PARENT
-                    else fytPanelWidth()
-                params.setMargins(dp(if(active)12 else 18),0,
-                    dp(if(active)12 else 12),dp(if(active)7 else 12))
-                bottomPanel.layoutParams=params
+                params.width=if(active)fytGuidanceWidth() else fytPanelWidth()
+                params.setMargins(dp(if(active)12 else 18),0,dp(12),dp(12))
+                column.layoutParams=params
             }
+            fytTopPanel?.let { panel ->
+                val topParams=panel.layoutParams as FrameLayout.LayoutParams
+                topParams.width=if(active)fytGuidanceWidth() else fytPanelWidth()
+                topParams.leftMargin=dp(if(active)12 else 18)
+                panel.layoutParams=topParams
+            }
+            val badge=fytSpeedBadge
+            val desiredParent=if(active)column else fytRightControls
+            if(badge!=null && desiredParent!=null && badge.parent!==desiredParent){
+                (badge.parent as? android.view.ViewGroup)?.removeView(badge)
+                val badgeParams=LinearLayout.LayoutParams(dp(91),dp(86)).apply {
+                    if(active)bottomMargin=dp(6) else topMargin=dp(11)
+                    gravity=Gravity.LEFT
+                }
+                if(active)desiredParent.addView(badge,0,badgeParams)
+                else desiredParent.addView(badge,badgeParams)
+            }
+            updateMapPadding()
         }
     }
 
@@ -1903,25 +1946,23 @@ class GoogleDrMapActivity:Activity() {
                 val camAlpha=SmoothCameraMath.alpha(cameraDt,
                     if(BuildConfig.FYT7870_HEAD_UNIT)0.36 else 0.17)
                 val pinned=BuildConfig.FYT7870_HEAD_UNIT &&
-                    widescreen && mapView.height>0 &&
+                    widescreen && mapView.width>0 && mapView.height>0 &&
                     fytNoticeBanner?.visibility==View.VISIBLE
                 val center=if(pinned) {
-                    // Keep the vehicle near the lower third of the map, clear
-                    // of FYT notifications. A small pixel deadband prevents
-                    // tiny projection/tilt round-off from shaking the map.
-                    val noticeTop=(fytNoticeBanner?.top ?: mapView.height)-
-                        mapView.top
-                    val y=GuidanceCameraAnchor.markerY(mapView.height,
-                        noticeTop,dp(42))
+                    // Anchor the vehicle in the free lower-right map area.
+                    // Left column no longer limits the arrow's vertical space.
+                    val panelRight=(fytLeftColumn?.right ?: fytGuidanceWidth())-mapView.left
+                    val x=GuidanceCameraAnchor.markerX(mapView.width,panelRight)
+                    val y=GuidanceCameraAnchor.rightMarkerY(mapView.height,dp(42))
                     val projection=google.projection
                     val actualPixel=projection.toScreenLocation(marker.position)
-                    if(abs(actualPixel.x-mapView.width/2)<=5 &&
+                    if(abs(actualPixel.x-x)<=5 &&
                         abs(actualPixel.y-y)<=5)
                         RoutingEngine.Point(currentCamera.target.latitude,
                             currentCamera.target.longitude)
                     else {
                         val screenAt=projection.fromScreenLocation(
-                            android.graphics.Point(mapView.width/2,y))
+                            android.graphics.Point(x,y))
                         GuidanceCameraAnchor.shiftedTarget(
                             RoutingEngine.Point(currentCamera.target.latitude,
                                 currentCamera.target.longitude),

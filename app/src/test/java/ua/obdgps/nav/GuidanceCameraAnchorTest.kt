@@ -26,6 +26,14 @@ class GuidanceCameraAnchorTest {
         assertTrue(y<425-45)
     }
 
+    @Test fun landscapeGuidanceUsesLowerRightMap(){
+        assertEquals(920,GuidanceCameraAnchor.panelWidth(2000))
+        assertEquals(1460,GuidanceCameraAnchor.markerX(2000,920))
+        assertEquals(1056,GuidanceCameraAnchor.rightMarkerY(1200,84))
+        assertEquals(516,GuidanceCameraAnchor.rightMarkerY(600,84))
+        assertEquals(0,GuidanceCameraAnchor.markerX(0,0))
+    }
+
     @Test fun cameraDoesNotMoveWhenVehicleIsAlreadyAtAnchor(){
         val current=RoutingEngine.Point(50.0,30.0)
         val marker=RoutingEngine.Point(50.001,30.001)
