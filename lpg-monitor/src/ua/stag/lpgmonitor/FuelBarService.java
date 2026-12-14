@@ -36,7 +36,7 @@ public final class FuelBarService extends AccessibilityService {
  private static final class FuelIcon extends ReplacementSpan {
   final int mode;
   FuelIcon(int mode){this.mode=mode;}
-  float size(Paint p){return p.getTextSize()*1.125f;}
+  float size(Paint p){return p.getTextSize()*1.35f;}
   @Override public int getSize(Paint p,CharSequence t,int start,int end,Paint.FontMetricsInt fm){
    if(fm!=null){int half=(int)Math.ceil(size(p)/2);float center=(p.ascent()+p.descent())/2;fm.ascent=Math.min(fm.ascent,(int)Math.floor(center-half));fm.descent=Math.max(fm.descent,(int)Math.ceil(center+half));fm.top=Math.min(fm.top,fm.ascent);fm.bottom=Math.max(fm.bottom,fm.descent);}
    return (int)Math.ceil(size(p)+p.getTextSize()*0.25f);
@@ -51,8 +51,8 @@ public final class FuelBarService extends AccessibilityService {
    Paint p=new Paint(source);p.setColor(OverlayText.indicatorColor(mode));p.setAntiAlias(true);p.setStyle(Paint.Style.FILL);
    float s=size(source);int save=c.save();c.translate(x,y+(source.ascent()+source.descent())/2-s/2);c.scale(s/24,s/24);
    if(mode==10){
-    int inner=c.save();c.translate(4,0.5f);c.scale(0.66f,0.64f);c.drawPath(flame(),p);c.restoreToCount(inner);
-    p.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));p.setTextSize(8.5f);p.setTextAlign(Paint.Align.CENTER);c.drawText("LPG",12,23,p);
+    int inner=c.save();c.translate(1.5f,0.5f);c.scale(0.93f,0.64f);c.drawPath(flame(),p);c.restoreToCount(inner);
+    p.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));p.setTextSize(9.5f);p.setTextAlign(Paint.Align.CENTER);c.drawText("LPG",12,23,p);
    }else{
     Path body=new Path();body.setFillType(Path.FillType.EVEN_ODD);body.addRoundRect(2,1,15,22,2,2,Path.Direction.CW);body.addRoundRect(4.5f,3.5f,12.5f,8,0.8f,0.8f,Path.Direction.CW);
     Path cut=flame();android.graphics.Matrix matrix=new android.graphics.Matrix();matrix.setScale(0.29f,0.37f);matrix.postTranslate(5,10);cut.transform(matrix);body.addPath(cut);c.drawPath(body,p);
