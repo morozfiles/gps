@@ -58,6 +58,28 @@ import kotlin.math.*
  */
 class GoogleDrMapActivity:Activity() {
     private val handler=Handler(Looper.getMainLooper())
+    private var mapLinkReady=false
+    override fun onNewIntent(newIntent:Intent){
+        super.onNewIntent(newIntent)
+        setIntent(newIntent)
+        if(mapLinkReady)consumeMapLink()
+    }
+    private fun consumeMapLink(){
+        val query=intent.getStringExtra("shared_map_destination")?.take(1000)?:return
+        intent.removeExtra("shared_map_destination")
+        if(query.isBlank())return
+        val open={
+            pickingOrigin=false
+            pickingDestination=false
+            searchField.setText(query)
+            search()
+        }
+        if(active)AlertDialog.Builder(this).setTitle("Новая точка назначения")
+            .setMessage("Заменить текущий маршрут новой целью?")
+            .setPositiveButton("Открыть"){_,_->open()}
+            .setNegativeButton("Отмена",null).show()
+        else open()
+    }
     private val client by lazy { GoogleRouteClient(applicationContext) }
     private val session by lazy { PhoneRouteSession(applicationContext) }
     // Only a routing origin: never overrides the actual GPS or vehicle position.
@@ -754,6 +776,8 @@ class GoogleDrMapActivity:Activity() {
                     status.text="Определяю положение: GPS, Wi-Fi, сотовая сеть..."
                 }
             }
+            mapLinkReady=true
+            consumeMapLink()
         }
         speech=TextToSpeech(this) { code ->
             speechReady=code==TextToSpeech.SUCCESS
