@@ -1572,8 +1572,17 @@ class GoogleDrMapActivity:Activity() {
     private fun updateFytNotices() {
         if(!widescreen || !active)return
         fytNoticeStatus?.text=status.text
-        fytNoticeDirection?.text=direction.text
-        fytNoticeHardware?.text=hardwareStatus.text
+        val guidanceNotice=FytNoticeText.direction(direction.text.toString())
+        val hardwareNotice=FytNoticeText.hardware(hardwareStatus.text.toString(),
+            fytCapabilities.summary,State.dr)
+        fytNoticeDirection?.apply {
+            text=guidanceNotice
+            visibility=if(guidanceNotice.isBlank())View.GONE else View.VISIBLE
+        }
+        fytNoticeHardware?.apply {
+            text=hardwareNotice
+            visibility=if(hardwareNotice.isBlank())View.GONE else View.VISIBLE
+        }
     }
 
     private fun updateButtons(){
