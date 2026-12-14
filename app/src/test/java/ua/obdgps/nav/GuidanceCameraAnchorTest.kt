@@ -36,6 +36,20 @@ class GuidanceCameraAnchorTest {
         assertEquals(0,GuidanceCameraAnchor.markerX(0,0))
     }
 
+    @Test fun sdkPaddingCentersCameraAtDesiredScreenPixel(){
+        val p=GuidanceCameraAnchor.drivingPadding(2000,1200,968,24,84)
+        assertEquals(1160,p.centerX(2000))
+        assertEquals(1032,p.centerY(1200))
+        assertEquals(968,p.left)
+        assertEquals(24,p.bottom)
+        assertTrue(p.right>0 && p.top>0)
+        val small=GuidanceCameraAnchor.drivingPadding(1000,600,484,12,42)
+        assertEquals(580,small.centerX(1000))
+        assertEquals(516,small.centerY(600))
+        assertTrue(small.left+small.right<1000)
+        assertTrue(small.top+small.bottom<600)
+    }
+
     @Test fun cameraDoesNotMoveWhenVehicleIsAlreadyAtAnchor(){
         val current=RoutingEngine.Point(50.0,30.0)
         val marker=RoutingEngine.Point(50.001,30.001)

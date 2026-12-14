@@ -105,6 +105,7 @@ class GoogleDrMapActivity:Activity() {
     private val fytRoutePreview:Boolean get()=widescreen && !active &&
         candidates.isNotEmpty() && !pickingOrigin && !pickingDestination
     private var paddedMode:Int?=null
+    private var drivingPadding:GuidanceCameraAnchor.Padding?=null
     private fun updateMapPadding(){
         val google=map?:return
         val mode=when {
@@ -112,10 +113,20 @@ class GoogleDrMapActivity:Activity() {
             fytRoutePreview -> 1
             else -> 0
         }
+        if(mode==2){
+            if(!::mapView.isInitialized || mapView.width<2 || mapView.height<2)return
+            val padding=GuidanceCameraAnchor.drivingPadding(
+                mapView.width,mapView.height,fytGuidanceWidth()+dp(24),dp(12),dp(42))
+            if(paddedMode==mode && drivingPadding==padding)return
+            drivingPadding=padding
+            paddedMode=mode
+            google.setPadding(padding.left,padding.top,padding.right,padding.bottom)
+            return
+        }
         if(paddedMode==mode)return
+        drivingPadding=null
         paddedMode=mode
         when(mode){
-            2 -> google.setPadding(fytGuidanceWidth()+dp(24),0,dp(12),dp(12))
             // Reserve the left panels and the existing right-side controls.
             // Fit route geometry inside the remaining right-hand map viewport.
             1 -> google.setPadding(fytGuidanceWidth()+dp(24),dp(12),dp(108),dp(16))
@@ -359,6 +370,9 @@ class GoogleDrMapActivity:Activity() {
         }
         mapView.onCreate(savedInstanceState)
         root.addView(mapView,FrameLayout.LayoutParams(-1,-1))
+        mapView.addOnLayoutChangeListener { _,l,t,r,b,ol,ot,orr,ob ->
+            if(r-l!=orr-ol || b-t!=ob-ot)updateMapPadding()
+        }
 
         // Search sits directly on Google map, styled as a floating Google-like pill.
         searchBar=LinearLayout(this).apply {
@@ -1610,7 +1624,8 @@ class GoogleDrMapActivity:Activity() {
         cameraZoom=NavigationCameraMath.zoom(latestSpeedKmh,progress.nextTurnMeters,BuildConfig.FYT7870_HEAD_UNIT)
         val ahead=NavigationCameraMath.routeLookAhead(route.points,segment,
             anchor,NavigationCameraMath.lookAheadMeters(latestSpeedKmh))
-        val camera=CameraPosition.Builder().target(LatLng(ahead.lat,ahead.lon))
+        val target=if(widescreen)anchor else ahead
+        val camera=CameraPosition.Builder().target(LatLng(target.lat,target.lon))
             .bearing(heading.toFloat()).zoom(cameraZoom!!)
             .tilt(navigationTilt(latestSpeedKmh)).build()
         if(BuildConfig.FYT7870_HEAD_UNIT){
@@ -2026,42 +2041,38 @@ class GoogleDrMapActivity:Activity() {
             val wanted=cameraDesired
             if(google!=null && wanted!=null){
                 val currentCamera=google.cameraPosition
-                val camAlpha=SmoothCameraMath.alpha(cameraDt,
-                    if(BuildConfig.FYT7870_HEAD_UNIT)0.36 else 0.17)
+                val padding=drivingPadding
                 val pinned=BuildConfig.FYT7870_HEAD_UNIT &&
-                    widescreen && mapView.width>0 && mapView.height>0
+                    widescreen && padding!=null && mapView.width>0 && mapView.height>0
                 val gpsStable=BuildConfig.FYT7870_HEAD_UNIT && guidanceGpsTrusted
                 val gpsMoving=if(gpsStable)gpsCameraStability.updateSpeed(latestSpeedKmh) else true
                 val departure=departureHeading.bearing
                 var anchorNeedsCorrection=false
                 val center=if(pinned) {
-                    // Anchor the vehicle in the free lower-right map area.
-                    // Left column no longer limits the arrow's vertical space.
-                    val panelRight=(fytLeftColumn?.right ?: fytGuidanceWidth())-mapView.left
-                    val x=GuidanceCameraAnchor.markerX(mapView.width,panelRight,dp(44))
-                    val y=GuidanceCameraAnchor.rightMarkerY(mapView.height,dp(42))
-                    val projection=google.projection
-                    val actualPixel=projection.toScreenLocation(marker.position)
-                    val needsCorrection=if(gpsStable)
-                        gpsCameraStability.needsCorrection(
-                            max(abs(actualPixel.x-x),abs(actualPixel.y-y)),
-                            dp(1).coerceAtLeast(1))
-                        else abs(actualPixel.x-x)>5 || abs(actualPixel.y-y)>5
-                    if(!needsCorrection)
-                        RoutingEngine.Point(currentCamera.target.latitude,
-                            currentCamera.target.longitude)
-                    else {
+                    // The SDK's padded target IS the screen anchor. Follow the
+                    // actual rendered vehicle, not a second projection-offset loop.
+                    val pose=RoutingEngine.Point(marker.position.latitude,
+                        marker.position.longitude)
+                    val previous=RoutingEngine.Point(currentCamera.target.latitude,
+                        currentCamera.target.longitude)
+                    if(gpsStable && !gpsMoving && departure==null){
+                        val pixel=google.projection.toScreenLocation(marker.position)
+                        val x=padding!!.centerX(mapView.width)
+                        val y=padding.centerY(mapView.height)
+                        val needsCorrection=gpsCameraStability.needsCorrection(
+                            max(abs(pixel.x-x),abs(pixel.y-y)),dp(1).coerceAtLeast(1))
+                        if(!needsCorrection)previous
+                        else {
+                            anchorNeedsCorrection=true
+                            val gain=SmoothCameraMath.alpha(cameraDt,0.58)
+                            RoutingEngine.Point(
+                                SmoothCameraMath.value(previous.lat,pose.lat,cameraDt,0.58),
+                                previous.lon+(((pose.lon-previous.lon+540.0)%360.0)-180.0)*gain)
+                        }
+                    }else {
+                        // Marker already uses the frame-clock GPS/OBD smoothing.
                         anchorNeedsCorrection=true
-                        val screenAt=projection.fromScreenLocation(
-                            android.graphics.Point(x,y))
-                        GuidanceCameraAnchor.shiftedTarget(
-                            RoutingEngine.Point(currentCamera.target.latitude,
-                                currentCamera.target.longitude),
-                            RoutingEngine.Point(marker.position.latitude,marker.position.longitude),
-                            RoutingEngine.Point(screenAt.latitude,screenAt.longitude),
-                            if(gpsStable)SmoothCameraMath.alpha(cameraDt,
-                                if(gpsMoving)0.58 else 0.82)
-                            else max(camAlpha,SmoothCameraMath.alpha(cameraDt,0.20)))
+                        pose
                     }
                 }else if(route!=null && predictedAlong!=null)
                     RouteTurnMatcher.positionAt(route.points,motionRouteLengths,

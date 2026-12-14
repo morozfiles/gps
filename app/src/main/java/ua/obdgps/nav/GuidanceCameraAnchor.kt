@@ -32,6 +32,27 @@ internal object GuidanceCameraAnchor {
             .coerceIn(0.0,viewHeight.toDouble()).roundToInt()
     }
 
+    data class Padding(val left:Int,val top:Int,val right:Int,val bottom:Int) {
+        fun centerX(width:Int):Int=(width+left-right)/2
+        fun centerY(height:Int):Int=(height+top-bottom)/2
+    }
+
+    /**
+     * Maps SDK centers its camera target within the padded region.
+     * Balance the opposing insets around our desired screen anchor.
+     * Keep the left inset clear of the HUD and the bottom attribution visible.
+     */
+    fun drivingPadding(width:Int,height:Int,hudRight:Int,bottomInset:Int,
+                       clearance:Int):Padding {
+        require(width>0 && height>0)
+        val left=hudRight.coerceIn(0,width-1)
+        val x=markerX(width,left,clearance).coerceIn(1,width-1)
+        val y=rightMarkerY(height,clearance).coerceIn(1,height-1)
+        val l=max(left,2*x-width).coerceAtMost(x-1)
+        val b=max(bottomInset,height-2*y).coerceIn(0,height-y-1)
+        return Padding(l,2*y-height+b,width+l-2*x,b)
+    }
+
     /** Geographic delta of the camera target toward a fixed marker pixel. */
     fun shiftedTarget(currentTarget:RoutingEngine.Point,
                       marker:RoutingEngine.Point,
