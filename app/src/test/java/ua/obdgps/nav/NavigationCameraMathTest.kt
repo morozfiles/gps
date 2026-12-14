@@ -43,9 +43,19 @@ class NavigationCameraMathTest {
         assertTrue(NavigationCameraMath.zoom(60.0,35.0,true)>NavigationCameraMath.zoom(60.0,null,true))
     }
 
-    @Test fun fytTiltStartsHighAndReachesSdkLimit(){
-        assertEquals(64f,NavigationCameraMath.tilt(0.0,true),0.01f)
-        assertTrue(NavigationCameraMath.tilt(10.0,true)>64f)
+    @Test fun fytTiltStartsOverheadAndReturnsToNormalPerspective(){
+        assertEquals(26f,NavigationCameraMath.tilt(0.0,true),0.01f)
+        assertEquals(26f,NavigationCameraMath.tilt(5.0,true),0.01f)
+        assertTrue(NavigationCameraMath.tilt(10.0,true)<30f)
+        assertTrue(NavigationCameraMath.tilt(20.0,true) in 39f..43f)
+        assertEquals(65.75f,NavigationCameraMath.tilt(40.0,true),0.01f)
+        assertEquals(66.625f,NavigationCameraMath.tilt(60.0,true),0.01f)
+        for(speed in 1..180){
+            val previous=NavigationCameraMath.tilt(speed-1.0,true)
+            val next=NavigationCameraMath.tilt(speed.toDouble(),true)
+            assertTrue(next>=previous)
+            assertTrue(next-previous<2.0f)
+        }
         assertEquals(67.5f,NavigationCameraMath.tilt(100.0,true),0.01f)
         assertEquals(67.5f,NavigationCameraMath.tilt(180.0,true),0.01f)
         assertEquals(42f,NavigationCameraMath.tilt(0.0),0.01f)

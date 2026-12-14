@@ -1552,7 +1552,7 @@ class GoogleDrMapActivity:Activity() {
     }
 
     private fun navigationTilt(speedKmh:Double?):Float =
-        if(inspectingBuildings3d)
+        if(inspectingBuildings3d && !active)
             max(NavigationCameraMath.tilt(speedKmh,BuildConfig.FYT7870_HEAD_UNIT),50f)
         else NavigationCameraMath.tilt(speedKmh,BuildConfig.FYT7870_HEAD_UNIT)
 
@@ -1563,8 +1563,15 @@ class GoogleDrMapActivity:Activity() {
         buildings3dPrefs.edit().putBoolean("enabled",buildings3dEnabled).apply()
         // GoogleMap.isBuildingsEnabled controls the 3D buildings layer itself.
         google.isBuildingsEnabled=buildings3dEnabled
-        inspectingBuildings3d=buildings3dEnabled
+        inspectingBuildings3d=buildings3dEnabled && !active
         updateBuildings3dButton()
+        if(active && BuildConfig.FYT7870_HEAD_UNIT){
+            // During guidance the animation clock owns camera tilt, even
+            // when the building layer is toggled. Avoid parallel animation.
+            Toast.makeText(this,if(buildings3dEnabled)"3D-здания включены"
+                else "3D-здания выключены",Toast.LENGTH_SHORT).show()
+            return
+        }
         if(buildings3dEnabled){
             val current=google.cameraPosition
             val camera=CameraPosition.Builder(current)
@@ -2103,7 +2110,7 @@ class GoogleDrMapActivity:Activity() {
                     abs(currentCamera.tilt-wanted.tilt)<0.35f)currentCamera.tilt
                     else SmoothCameraMath.value(
                         currentCamera.tilt.toDouble(),wanted.tilt.toDouble(),
-                        cameraDt,if(gpsStable)0.8 else 0.44).toFloat()
+                        cameraDt,if(BuildConfig.FYT7870_HEAD_UNIT)1.1 else 0.44).toFloat()
                 val camera=CameraPosition.Builder()
                     .target(LatLng(adjustedCenter.lat,adjustedCenter.lon))
                     .bearing(newBearing.toFloat())
