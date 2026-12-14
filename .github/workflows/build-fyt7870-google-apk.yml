@@ -1,5 +1,5 @@
 name: Build FYT navigator
-run-name: FYT Navigator 0.13.51
+run-name: FYT Navigator 0.13.51 (Places build fix)
 on:
   push:
     branches: [fyt-obd-share]

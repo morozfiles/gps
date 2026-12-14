@@ -478,7 +478,7 @@ class GoogleDrMapActivity:Activity() {
         placeRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val placeScroll=ScrollView(this).apply{
             isFillViewport=false
-            addView(placeRows,ScrollView.LayoutParams(-1,-2))
+            addView(placeRows,FrameLayout.LayoutParams(-1,-2))
         }
         placePanel=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL
