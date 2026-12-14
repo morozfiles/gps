@@ -211,6 +211,7 @@ class GoogleDrMapActivity:Activity() {
     private var cameraHeading:Double?=null
     private val departureHeading=DepartureHeading()
     private val gpsCameraStability=GpsCameraStability()
+    private val gpsDisplaySmoother=GpsDisplaySmoother()
     private var guidanceGpsTrusted=false
     private var cameraZoom:Float?=null
     private var speech:TextToSpeech?=null
@@ -1854,6 +1855,7 @@ class GoogleDrMapActivity:Activity() {
         cameraDesired=null
         motionFrameMs=0L
         motionCameraMs=0L
+        gpsDisplaySmoother.reset()
         fytArrowTurn.reset();fytCameraTurn.reset()
     }
 
@@ -1873,6 +1875,7 @@ class GoogleDrMapActivity:Activity() {
         val r=candidates.getOrNull(chosen)
         val routeChanged=r!==motionRoute
         if(routeChanged){
+            gpsDisplaySmoother.reset()
             motionRoute=r
             motionRouteLengths=if(r!=null)RouteTurnMatcher.cumulative(r.points)
                 else DoubleArray(0)
@@ -1994,21 +1997,30 @@ class GoogleDrMapActivity:Activity() {
             marker.position.longitude)
         val apart=RoutingEngine.meters(current,desired)
         val alpha=ContinuousMarkerMath.followFactor(dt,BuildConfig.FYT7870_HEAD_UNIT)
+        val smoothGps=BuildConfig.FYT7870_HEAD_UNIT && guidanceGpsTrusted
         val blended=when{
-            !apart.isFinite() || apart>230.0 -> desired
+            !apart.isFinite() || apart>230.0 -> {
+                gpsDisplaySmoother.reset()
+                desired
+            }
             route!=null && predictedAlong!=null && motionVisualAlong!=null &&
                 abs(predictedAlong-motionVisualAlong!!)<65.0 -> {
-                val next=motionVisualAlong!!+
-                    (predictedAlong-motionVisualAlong!!)*alpha
+                val next=if(smoothGps)
+                    gpsDisplaySmoother.along(motionVisualAlong!!,predictedAlong,
+                        dt,latestSpeedKmh)
+                    else motionVisualAlong!!+
+                        (predictedAlong-motionVisualAlong!!)*alpha
                 motionVisualAlong=next
                 RouteTurnMatcher.positionAt(route.points,motionRouteLengths,next)
             }
+            smoothGps -> gpsDisplaySmoother.point(current,desired,dt,latestSpeedKmh)
             else -> RoutingEngine.Point(
                 current.lat+(desired.lat-current.lat)*alpha,
                 current.lon+(desired.lon-current.lon)*alpha)
         }
-        // Avoid 60 redundant marker transactions per second at rest.
-        if(RoutingEngine.meters(current,blended)>0.035)
+        // Both the map and marker use this one continuous display pose.
+        // Tiny steps are not accumulated into visible GPS camera jumps.
+        if(RoutingEngine.meters(current,blended)>(if(smoothGps)0.02 else 0.035))
             marker.position=LatLng(blended.lat,blended.lon)
         if(apart>230.0)motionVisualAlong=predictedAlong
         else if(BuildConfig.FYT7870_HEAD_UNIT && route!=null && predictedAlong!=null &&
@@ -2049,31 +2061,11 @@ class GoogleDrMapActivity:Activity() {
                 val departure=departureHeading.bearing
                 var anchorNeedsCorrection=false
                 val center=if(pinned) {
-                    // The SDK's padded target IS the screen anchor. Follow the
-                    // actual rendered vehicle, not a second projection-offset loop.
-                    val pose=RoutingEngine.Point(marker.position.latitude,
-                        marker.position.longitude)
-                    val previous=RoutingEngine.Point(currentCamera.target.latitude,
-                        currentCamera.target.longitude)
-                    if(gpsStable && !gpsMoving && departure==null){
-                        val pixel=google.projection.toScreenLocation(marker.position)
-                        val x=padding!!.centerX(mapView.width)
-                        val y=padding.centerY(mapView.height)
-                        val needsCorrection=gpsCameraStability.needsCorrection(
-                            max(abs(pixel.x-x),abs(pixel.y-y)),dp(1).coerceAtLeast(1))
-                        if(!needsCorrection)previous
-                        else {
-                            anchorNeedsCorrection=true
-                            val gain=SmoothCameraMath.alpha(cameraDt,0.58)
-                            RoutingEngine.Point(
-                                SmoothCameraMath.value(previous.lat,pose.lat,cameraDt,0.58),
-                                previous.lon+(((pose.lon-previous.lon+540.0)%360.0)-180.0)*gain)
-                        }
-                    }else {
-                        // Marker already uses the frame-clock GPS/OBD smoothing.
-                        anchorNeedsCorrection=true
-                        pose
-                    }
+                    // Follow the same filtered pose that was rendered above.
+                    // No second deadband/position filter: it used to alternate
+                    // between holding and catching up to a moving GPS marker.
+                    anchorNeedsCorrection=true
+                    RoutingEngine.Point(marker.position.latitude,marker.position.longitude)
                 }else if(route!=null && predictedAlong!=null)
                     RouteTurnMatcher.positionAt(route.points,motionRouteLengths,
                         (if(BuildConfig.FYT7870_HEAD_UNIT)
@@ -2120,7 +2112,7 @@ class GoogleDrMapActivity:Activity() {
                 val moved=RoutingEngine.meters(
                     RoutingEngine.Point(currentCamera.target.latitude,
                         currentCamera.target.longitude),adjustedCenter)
-                if((anchorNeedsCorrection && moved>(if(gpsStable)0.08 else 0.01)) || SmoothCameraMath.hasVisibleChange(moved,
+                if((anchorNeedsCorrection && moved>(if(gpsStable)0.02 else 0.01)) || SmoothCameraMath.hasVisibleChange(moved,
                     ContinuousMarkerMath.angleDelta(
                         currentCamera.bearing.toDouble(),newBearing),
                     newZoom-currentCamera.zoom.toDouble(),
@@ -2618,7 +2610,10 @@ class GoogleDrMapActivity:Activity() {
                         RoutingEngine.Point(raw.lat,raw.lon)).lateralMeters<=150.0)
                 if(gnssTrusted && raw!=null)tracker.alignWithValidatedGps(raw,gpsSpeed)
                 if(BuildConfig.FYT7870_HEAD_UNIT){
-                    if(guidanceGpsTrusted!=gnssTrusted)gpsCameraStability.reset()
+                    if(guidanceGpsTrusted!=gnssTrusted){
+                        gpsCameraStability.reset()
+                        gpsDisplaySmoother.reset()
+                    }
                     guidanceGpsTrusted=gnssTrusted
                     departureHeading.observe(latestSpeedKmh,tracker.progressMeters)
                 }
