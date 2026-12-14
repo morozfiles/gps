@@ -40,6 +40,32 @@ public final class PetrolModelTest{
   check(OverlayText.gasAccumulated(1.2,0,12.4,true,10,true).equals("1.2 л/ч"));
   check(OverlayText.gasAccumulated(1.2,0,12.4,true,10,false).equals("12.4 л/100 км"));
   check(OverlayText.gasAccumulated(0,0,Double.NaN,true,1,true).equals("— л/100 км"));
-  System.out.println("PASS: fuel mode separation, LPG-only distance, petrol pause, retained LPG average, overlay mode and reset");
+  BarAverage onlyPetrol=new BarAverage(),gasSeparate=new BarAverage();
+  for(long t=1000;t<=3601000;t+=1000){
+   double m=(t-1000)*20/3600.0;
+   onlyPetrol.acceptPetrol(wall+t,t,2,20,true,1,0,m,1);
+   gasSeparate.acceptGas(wall+t,t,0,20,true,1,0,m,1);
+  }
+  for(long t=3602000;t<=7202000;t+=1000){
+   double m=20000+(t-3602000)*80/3600.0;
+   onlyPetrol.acceptPetrol(wall+t,t,0,80,true,1,0,m,10);
+   gasSeparate.acceptGas(wall+t,t,8,80,true,1,0,m,10);
+  }
+  eq(onlyPetrol.metres,20000);eq(onlyPetrol.litres,2);
+  eq(gasSeparate.metres,80000);eq(gasSeparate.litres,8);
+  eq(BarAverage.mean(wall+7202000,onlyPetrol.start,onlyPetrol.count,onlyPetrol.litres,onlyPetrol.metres,FuelModel.DEFAULT_COEFFICIENT),10);
+  eq(BarAverage.mean(wall+7202000,gasSeparate.start,gasSeparate.count,gasSeparate.litres,gasSeparate.metres,FuelModel.DEFAULT_COEFFICIENT),10);
+  FuelTotals total=new FuelTotals();
+  for(long t=1000;t<=3601000;t+=1000)total.accept(t,800,1,999,1.2);
+  for(long t=3602000;t<=7202000;t+=1000)total.accept(t,1800,10,8,999);
+  eq(total.petrol,1.2);eq(total.gas,8);
+  total.gap();total.accept(9000000,800,10,8,0);eq(total.gas,8);
+  total.accept(9001000,0,10,8,0);eq(total.gas,8);
+  FuelTotals restored=new FuelTotals();restored.restore(total.gas,total.petrol);
+  eq(FuelTotals.gasLitres(restored.gas,FuelModel.DEFAULT_COEFFICIENT*2),16);
+  eq(FuelTotals.petrolLitres(restored.petrol,2),2.4);
+  onlyPetrol.reset(wall+7203000);eq(restored.petrol,1.2);
+  restored.reset();eq(restored.gas,0);eq(restored.petrol,0);
+  System.out.println("PASS: separate petrol and LPG distance, retained average, independent persistent litre totals, calibration and reset");
  }
 }
