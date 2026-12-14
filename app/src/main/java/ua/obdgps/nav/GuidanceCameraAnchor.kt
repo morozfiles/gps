@@ -18,11 +18,11 @@ internal object GuidanceCameraAnchor {
 
     /** Left HUD occupies slightly less than half the landscape screen. */
     fun panelWidth(viewWidth:Int):Int=(viewWidth.coerceAtLeast(0)*0.46).roundToInt()
-    /** Center the arrow within the unobstructed right-hand area. */
+    /** Place the arrow slightly left of center in the unobstructed right-hand area. */
     fun markerX(viewWidth:Int,panelRight:Int):Int {
         if(viewWidth<=0)return 0
         val edge=panelRight.coerceIn(0,viewWidth)
-        return (edge+(viewWidth-edge)*0.50).roundToInt()
+        return (edge+(viewWidth-edge)*0.38).roundToInt()
     }
     /** Near the lower edge, with enough room for the arrow itself. */
     fun rightMarkerY(viewHeight:Int,clearance:Int):Int {

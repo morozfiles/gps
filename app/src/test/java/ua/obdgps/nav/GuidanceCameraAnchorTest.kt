@@ -28,7 +28,8 @@ class GuidanceCameraAnchorTest {
 
     @Test fun landscapeGuidanceUsesLowerRightMap(){
         assertEquals(920,GuidanceCameraAnchor.panelWidth(2000))
-        assertEquals(1460,GuidanceCameraAnchor.markerX(2000,920))
+        assertEquals(1330,GuidanceCameraAnchor.markerX(2000,920))
+        assertEquals(665,GuidanceCameraAnchor.markerX(1000,460))
         assertEquals(1056,GuidanceCameraAnchor.rightMarkerY(1200,84))
         assertEquals(516,GuidanceCameraAnchor.rightMarkerY(600,84))
         assertEquals(0,GuidanceCameraAnchor.markerX(0,0))
