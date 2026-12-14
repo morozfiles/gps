@@ -1971,13 +1971,13 @@ class GoogleDrMapActivity:Activity() {
                 val camAlpha=SmoothCameraMath.alpha(cameraDt,
                     if(BuildConfig.FYT7870_HEAD_UNIT)0.36 else 0.17)
                 val pinned=BuildConfig.FYT7870_HEAD_UNIT &&
-                    widescreen && mapView.width>0 && mapView.height>0 &&
-                    fytNoticeBanner?.visibility==View.VISIBLE
+                    widescreen && mapView.width>0 && mapView.height>0
+                var anchorNeedsCorrection=false
                 val center=if(pinned) {
                     // Anchor the vehicle in the free lower-right map area.
                     // Left column no longer limits the arrow's vertical space.
                     val panelRight=(fytLeftColumn?.right ?: fytGuidanceWidth())-mapView.left
-                    val x=GuidanceCameraAnchor.markerX(mapView.width,panelRight)
+                    val x=GuidanceCameraAnchor.markerX(mapView.width,panelRight,dp(44))
                     val y=GuidanceCameraAnchor.rightMarkerY(mapView.height,dp(42))
                     val projection=google.projection
                     val actualPixel=projection.toScreenLocation(marker.position)
@@ -1986,13 +1986,15 @@ class GoogleDrMapActivity:Activity() {
                         RoutingEngine.Point(currentCamera.target.latitude,
                             currentCamera.target.longitude)
                     else {
+                        anchorNeedsCorrection=true
                         val screenAt=projection.fromScreenLocation(
                             android.graphics.Point(x,y))
                         GuidanceCameraAnchor.shiftedTarget(
                             RoutingEngine.Point(currentCamera.target.latitude,
                                 currentCamera.target.longitude),
-                            blended,RoutingEngine.Point(
-                                screenAt.latitude,screenAt.longitude),camAlpha)
+                            RoutingEngine.Point(marker.position.latitude,marker.position.longitude),
+                            RoutingEngine.Point(screenAt.latitude,screenAt.longitude),
+                            max(camAlpha,SmoothCameraMath.alpha(cameraDt,0.20)))
                     }
                 }else if(route!=null && predictedAlong!=null)
                     RouteTurnMatcher.positionAt(route.points,motionRouteLengths,
@@ -2032,7 +2034,7 @@ class GoogleDrMapActivity:Activity() {
                 val moved=RoutingEngine.meters(
                     RoutingEngine.Point(currentCamera.target.latitude,
                         currentCamera.target.longitude),adjustedCenter)
-                if(SmoothCameraMath.hasVisibleChange(moved,
+                if((anchorNeedsCorrection && moved>0.01) || SmoothCameraMath.hasVisibleChange(moved,
                     ContinuousMarkerMath.angleDelta(
                         currentCamera.bearing.toDouble(),newBearing),
                     newZoom-currentCamera.zoom.toDouble(),
