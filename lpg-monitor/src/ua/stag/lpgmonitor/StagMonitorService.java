@@ -113,7 +113,9 @@ public final class StagMonitorService extends Service {
     .putInt("petrol_calc_version",BarAverage.PETROL_VERSION)
     .putLong("petrol_period_start",System.currentTimeMillis()).putLong("petrol_block_count",0)
     .putLong("petrol_volume",0).putLong("petrol_distance",0)
-    .putLong("petrol_partial_volume",0).putLong("petrol_partial_distance",0).putLong("petrol_partial_ms",0).commit();
+    .putLong("petrol_partial_volume",0).putLong("petrol_partial_distance",0).putLong("petrol_partial_ms",0)
+    .putLong("fuel_totals_generation",prefs.getLong("fuel_totals_generation",0)+1)
+    .putLong("fuel_total_gas",0).putLong("fuel_total_petrol",0).commit();
   }
  }
  // Called with BAR_LOCK held, before any mutation or publication.

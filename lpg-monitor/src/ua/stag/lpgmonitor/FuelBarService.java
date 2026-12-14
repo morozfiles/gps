@@ -36,8 +36,9 @@ public final class FuelBarService extends AccessibilityService {
  private static final class FuelIcon extends ReplacementSpan {
   final int mode;
   FuelIcon(int mode){this.mode=mode;}
-  float size(Paint p){return p.getTextSize()*0.9f;}
+  float size(Paint p){return p.getTextSize()*1.125f;}
   @Override public int getSize(Paint p,CharSequence t,int start,int end,Paint.FontMetricsInt fm){
+   if(fm!=null){int half=(int)Math.ceil(size(p)/2);float center=(p.ascent()+p.descent())/2;fm.ascent=Math.min(fm.ascent,(int)Math.floor(center-half));fm.descent=Math.max(fm.descent,(int)Math.ceil(center+half));fm.top=Math.min(fm.top,fm.ascent);fm.bottom=Math.max(fm.bottom,fm.descent);}
    return (int)Math.ceil(size(p)+p.getTextSize()*0.25f);
   }
   static Path flame(){
