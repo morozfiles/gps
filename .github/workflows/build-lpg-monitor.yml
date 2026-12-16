@@ -1,5 +1,5 @@
 name: Build LPG Monitor standalone
-run-name: LPG Monitor 0.45 (${{ github.ref_name }})
+run-name: LPG Monitor 0.46 (${{ github.ref_name }})
 on:
   push:
     branches: [fyt-obd-share]
@@ -60,6 +60,8 @@ jobs:
           bash -n lpg-monitor/assets/stag-stream.sh
           bash lpg-monitor/test/BlinkIdentityTest.sh
           bash lpg-monitor/test/StaleSessionTest.sh
+          sudo apt-get update -qq && sudo apt-get install -y -qq mksh
+          mksh lpg-monitor/test/GuardDescriptorTest.sh
           javac -encoding UTF-8 -d lpg-out/unit lpg-monitor/src/ua/stag/lpgmonitor/{Decoder,FuelModel,ObdDistance,StagFrames,TripFuel,SpeedMux,OverlayText,ResumePolicy,ObdTransport,ElmSpeedProtocol,BarAverage,ClockPolicy,PetrolModel,TripCost,KloPriceParser,FuelTotals}.java lpg-monitor/test/*.java
           java -cp lpg-out/unit ua.stag.lpgmonitor.DecoderTest lpg-monitor/assets/sample.txt
           java -cp lpg-out/unit ua.stag.lpgmonitor.FuelModelTest lpg-monitor/assets/sample.txt
@@ -81,11 +83,11 @@ jobs:
           "$tools/aapt2" link -I "$android" --manifest lpg-monitor/AndroidManifest.xml -A lpg-monitor/assets -o lpg-out/unsigned.apk lpg-out/resources.zip
           (cd lpg-out/dex && zip -q ../unsigned.apk classes.dex)
           "$tools/zipalign" -f 4 lpg-out/unsigned.apk lpg-out/aligned.apk
-          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.45.apk lpg-out/aligned.apk
-          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.45.apk)
+          "$tools/apksigner" sign --ks "$OBDGPS_SIGNING_STORE_FILE" --ks-type PKCS12 --ks-key-alias obdgps --ks-pass env:OBDGPS_SIGNING_PASSWORD --key-pass env:OBDGPS_SIGNING_PASSWORD --out lpg-out/STAG-LPG-Monitor-0.46.apk lpg-out/aligned.apk
+          signed_info=$("$tools/apksigner" verify --print-certs lpg-out/STAG-LPG-Monitor-0.46.apk)
           printf '%s\n' "$signed_info" | grep -Fi "Signer #1 certificate SHA-256 digest: 0f97878527a8c268705c3bebbf4570d78034dc26159edb56d78743cfd202784e"
       - uses: actions/upload-artifact@v4
         with:
-          name: STAG-LPG-Monitor-0.45
-          path: lpg-out/STAG-LPG-Monitor-0.45.apk
+          name: STAG-LPG-Monitor-0.46
+          path: lpg-out/STAG-LPG-Monitor-0.46.apk
           if-no-files-found: error

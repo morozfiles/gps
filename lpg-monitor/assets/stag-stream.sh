@@ -113,20 +113,36 @@ session_recover(){
  rmdir "$lock" || return 1
  echo "RELEASE_EVENT STALE_LOCAL_LOCK_RECOVERED" >&2
 }
+# Android mksh marks descriptors opened by exec above 2 close-on-exec.
+# Explicitly duplicate the already-open guard onto stdin for the flock
+# subprocess; the shell retains the same open file description on fd 9.
+session_flock(){
+ flock "$1" 0 <&9
+}
 # Keep the old exclusive guard for compatibility; flock, where available,
 # additionally serializes recovery and is released by the kernel on exit.
 # Do not auto-recover without the kernel guard.
 if command -v flock >/dev/null 2>&1; then
  (umask 077; : >> "$lock.guard") || exit 1
  exec 9>>"$lock.guard" || exit 1
- flock -n 9 || { echo "SESSION_LOCKED: активен файловый замок" >&2; exit 1; }
+ lock_error=$(session_flock -n 2>&1)
+ lock_result=$?
+ if [ "$lock_result" != 0 ]; then
+  echo "RELEASE_EVENT FLOCK_EXIT=$lock_result $lock_error" >&2
+  case "$lock_error" in
+   *"Bad file descriptor"*|*"Invalid argument"*|*"Permission denied"*|*"Operation not supported"*|*usage:*|*Usage:*)
+    echo LOCAL_GUARD_ERROR >&2;;
+   *) echo SESSION_LOCKED >&2;;
+  esac
+  exit 1
+ fi
  can_recover=1
 else
  can_recover=0
 fi
 if ! (umask 077; mkdir "$lock") 2>/dev/null; then
  [ "$can_recover" = 1 ] && session_recover &&
-  (umask 077; mkdir "$lock") || { if [ "$can_recover" = 0 ]; then echo "SESSION_LOCKED: flock недоступен" >&2; else echo "SESSION_LOCKED: владелец не освобождён" >&2; fi; exit 1; }
+  (umask 077; mkdir "$lock") || { if [ "$can_recover" = 0 ]; then echo LOCAL_GUARD_ERROR >&2; else echo SESSION_LOCKED >&2; fi; exit 1; }
 fi
 tick=$(session_tick "$$")
 case "$tick" in ""|*[!0-9]*) rmdir "$lock"; exit 1;; esac
@@ -225,6 +241,11 @@ cleanup(){
  # remove an existing/foreign lock on entry. Release our local lock only
  # after our own socket process has exited, even for failed handshakes.
  if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then rmdir "$lock" || echo LOCAL_LOCK_REMOVE_FAILED >&2; fi
+ # Release our guard explicitly after local teardown, not just on shell exit.
+ if [ "$can_recover" = 1 ]; then
+  session_flock -u || echo "RELEASE_EVENT GUARD_UNLOCK_FAILED" >&2
+  exec 9>&-
+ fi
  if [ "$released" = 1 ]; then echo TARGET_DISCONNECT_OBSERVED >&2
  elif [ "$confirmed" = 1 ]; then echo TARGET_RELEASE_UNVERIFIED >&2
  else echo TARGET_CONNECTION_NOT_CONFIRMED >&2; fi

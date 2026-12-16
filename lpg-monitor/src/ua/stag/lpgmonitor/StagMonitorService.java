@@ -224,6 +224,13 @@ public final class StagMonitorService extends Service {
   long now=SystemClock.elapsedRealtime();if(trayChanged||!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
   }
  }
+ private String retryMessage(){
+  if(bridgeStatus.contains("LOCAL_GUARD_ERROR"))return "STAG • ошибка локального канала";
+  if(bridgeStatus.contains("NO_GOC_SOCKET"))return "STAG • Bluetooth магнитолы недоступен";
+  if(bridgeStatus.contains("NO_TARGET_CONFIRMATION"))return "STAG • адаптер Novacar недоступен";
+  if(stopReason.contains("Нет ответа STAG"))return "STAG • адаптер не отвечает";
+  return stopReason;
+ }
  private void retryStatus(String reason,long deadline){
   retryDeadline=deadline;
   publish(reason,false);
@@ -267,15 +274,15 @@ public final class StagMonitorService extends Service {
     if(blocked&&ResumePolicy.mayRecheckLock(localExitVerified,releaseState,stopReason)){
      // Recheck the exclusive guard; never open a competing session.
      blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;
-     retryStatus("STAG • предыдущий сеанс занят ("+ (bridgeStatus.startsWith("SESSION_LOCKED")?bridgeStatus:"SESSION_LOCKED") +") • попытка №"+connectionAttempt,retryAt);
+     retryStatus("STAG • локальный сеанс ещё занят • №"+connectionAttempt,retryAt);
     }else if(blocked&&ResumePolicy.mayProbe(localExitVerified,releaseState,stopReason,probeUsed)){
      probeUsed=true;blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.UNVERIFIED_RELEASE_COOLDOWN_MS;
      retryStatus(stopReason+" • отключение Novacar не подтверждено; безопасная проверка",retryAt);
     }else if(ResumePolicy.retry(failures,blocked)){
      retryAt=SystemClock.elapsedRealtime()+ResumePolicy.delay(failures);
-     retryStatus(stopReason+" • попытка №"+connectionAttempt,retryAt);
+     retryStatus(retryMessage()+" • №"+connectionAttempt,retryAt);
     }else if(blocked)publish(stopReason+" • автоматический повтор заблокирован до безопасного восстановления",false);
-    else {retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;retryStatus(stopReason+" • попытка №"+connectionAttempt,retryAt);}
+    else {retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;retryStatus(retryMessage()+" • №"+connectionAttempt,retryAt);}
    }
   }catch(InterruptedException ignored){Thread.currentThread().interrupt();}
   finally{
