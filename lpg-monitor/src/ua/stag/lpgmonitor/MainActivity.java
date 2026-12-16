@@ -8,13 +8,12 @@ import android.view.*;
 import android.widget.*;
 import java.io.*;
 import java.util.*;
-import org.json.*;
 
 public final class MainActivity extends Activity {
  private android.content.SharedPreferences prefs;
  private LinearLayout root,details;
- private TextView mean,instant,gasTotal,petrolMean,petrolInstant,petrolTotal,status,journeyLabel,priceLabel,telemetry,calStatus,history;
- private EditText km,litres,reference,sessionLitres,petrolFactor;
+ private TextView mean,instant,gasTotal,petrolMean,petrolInstant,petrolTotal,status,journeyLabel,priceLabel,telemetry,calStatus;
+ private EditText km,litres;
  private Button connect,stop;
  private boolean visible;
  private ObdPicker obdPicker;
@@ -32,7 +31,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.48",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.49",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -92,40 +91,12 @@ public final class MainActivity extends Activity {
   telemetry=label(details,"Нет телеметрии",17);
   button(details,"Сохранить журнал STAG в Download (TXT)").setOnClickListener(v->exportJournal(false));
   button(details,"Поделиться журналом STAG (TXT)").setOnClickListener(v->exportJournal(true));
-  label(details,"Калибровка расхода STAG",22).setTextColor(GREEN);
+  label(details,"Калибровка по заправке",22).setTextColor(GREEN);
+  label(details,"Заправь газ до полного, сбрось средний расход синей кнопкой. При следующей заправке до полного введи пробег только на газу и количество заправленных литров. Желательно проехать не менее 100 км. Не сбрасывай счётчики перед калибровкой.",15);
+  km=number(details,"Пробег на газу, км");
+  litres=number(details,"Заправлено газа, л");
   calStatus=label(details,"",16);
-  label(details,"Расход по алгоритму STAG Gas Computer 0.60.1: PID 0x67, конфигурация 0x7C из журнала вашего блока от 05.12.2026 (1395177 / 45). Настройки блока не изменяются.",15);
-  label(details,"Дополнительная локальная калибровка необязательна. Если параметры расхода менялись в штатном STAG, сохранённая конфигурация может устареть. Для дополнительной калибровки остановите чтение и введите эталон за тот же сеанс.",15);
-  reference=number(details,"Эталонный средний расход, л/ч");
-  button(details,"Калибровать по л/ч").setOnClickListener(v->{try{checkSession(true);double c=FuelModel.calibrate(value(reference),num("stag_exposure",0)/num("stag_seconds",0));saveCoef(c);reference.setText("");}catch(Exception e){toast("Нужны эталон и полный стабильный сеанс на газу");}});
-  sessionLitres=number(details,"Фактические литры за весь сеанс");
-  button(details,"Калибровать по литрам").setOnClickListener(v->{try{checkSession(false);double l=value(sessionLitres);if(l<=0||l>1000)throw new IllegalArgumentException();saveCoef(l/num("stag_exposure",0));sessionLitres.setText("");}catch(Exception e){toast("Нужны литры за тот же полный сеанс без пропусков");}});
-  button(details,"Сбросить калибровку").setOnClickListener(v->{prefs.edit().remove("gc_coef").apply();refresh();});
-  label(details,"Расчёт бензина • приблизительно",22).setTextColor(0xffffc56a);
-  label(details,"Расчёт по импульсам четырёх форсунок и оборотам, только в бензиновом режиме. Начальные допущения: 230 см³/мин при 3 бар, 0,005 мс/единицу импульса, задержка 0,8 мс, один впрыск за два оборота. Масштаб импульса и параметры конкретных форсунок требуют проверки. Довпрыск бензина на газе не измеряется. Коэффициент корректирует текущий и накопленный расход, настройки ЭБУ не меняет.",14);
-  petrolFactor=number(details,"Коэффициент бензина (0,1–10)");
-  petrolFactor.setText(String.format(Locale.ROOT,"%.3f",PetrolModel.multiplier(num("petrol_factor",1))));
-  button(details,"Сохранить коэффициент бензина").setOnClickListener(v->{try{double k=value(petrolFactor);if(k<0.1||k>10)throw new IllegalArgumentException();prefs.edit().putLong("petrol_factor",Double.doubleToLongBits(k)).commit();refresh();toast("Коэффициент бензина сохранён");}catch(Exception e){toast("Введите число от 0,1 до 10");}});
-  label(details,"Всего израсходовано топлива",22).setTextColor(GREEN);
-  label(details,"Счётчики литров начинают учёт с версии 0.40, включают стоянку и не требуют GPS/OBD. Сохраняются после перезагрузки и не сбрасываются автоматически через 48 часов; ручной сброс среднего обнуляет оба счётчика. Используются текущие коэффициенты калибровки. Пропуски связи не оцениваются.",14);
-  button(details,"Сбросить счётчики литров").setOnClickListener(v->new AlertDialog.Builder(this)
-   .setMessage("Обнулить только общие счётчики литров газа и бензина? Средний расход и стоимость поездки сохранятся.")
-   .setNegativeButton("Отмена",null).setPositiveButton("Сбросить",(d,w)->{
-    if(StagMonitorService.resetFuelTotals(prefs))refresh();else toast("Не удалось сохранить сброс");
-   }).show());
-  label(details,"Фактический расход по заправкам",22).setTextColor(GREEN);
-  km=number(details,"Пробег, км");litres=number(details,"Заправлено, л");
-  button(details,"Подставить измеренный пробег").setOnClickListener(v->{double d=num("obd_m",0)/1000;if(d<=0||prefs.getLong("obd_gaps",0)>0){toast("Измеренный пробег неполный; введите показания одометра");return;}km.setText(String.format(Locale.ROOT,"%.3f",d));});
-  button(details,"Сохранить заправку").setOnClickListener(v->saveFill());
-  history=label(details,"",16);
-  button(details,"Сбросить пробег и накопленный расход").setOnClickListener(v->{if(ObdMonitorService.active||StagMonitorService.active||prefs.getBoolean("resume_requested",false)){toast("Сначала отключите всё");return;}new AlertDialog.Builder(this).setMessage("Начать новый учёт пробега и расхода? Калибровка, адаптеры и история заправок сохранятся.").setNegativeButton("Отмена",null).setPositiveButton("Сбросить",(d,w)->{
-   if(ObdMonitorService.active||StagMonitorService.active||prefs.getBoolean("resume_requested",false))return;
-   android.content.SharedPreferences.Editor e=prefs.edit();
-   for(String key:new String[]{"obd_m","obd_gaps","stag_exposure","stag_seconds","stag_gaps","stag_gas_seconds","stag_frames","trip_exposure","trip_metres","trip_seconds","trip_uncovered"})e.remove(key);
-   e.commit();refresh();
-  }).show();});
-  button(details,"Очистить историю заправок").setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Удалить историю заправок?").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(d,w)->{prefs.edit().remove("fills").apply();refresh();}).show());
-  label(details,"Верхний ряд — газ, нижний — расчётный бензин. Слева мгновенные л/ч, посередине средние л/100 км, справа всего литров. Средние рассчитываются только по пробегу на соответствующем топливе (48 часов, включая стоянку). При смене топлива неактивный средний сохраняется без накопления. В трее средний последнего выбранного топлива; переключение при скорости выше 5 км/ч. Ручной сброс среднего очищает оба средних и оба счётчика литров.",14);
+  button(details,"Рассчитать и калибровать расход газа").setOnClickListener(v->calibrateFill());
   refresh();
  }
  @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);KloPrices.refresh(prefs);restoreRequested();}
@@ -206,13 +177,48 @@ public final class MainActivity extends Activity {
  private double value(EditText e){double x=Double.parseDouble(e.getText().toString().trim().replace(',','.'));if(!Double.isFinite(x))throw new IllegalArgumentException();return x;}
  private String fmt(double x){return String.format(Locale.forLanguageTag("ru"),"%.2f",x);}
  private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
- private void checkSession(boolean gasOnly){double seconds=num("stag_seconds",0);if(StagMonitorService.active||seconds<10||num("stag_gaps",0)>1||num("stag_exposure",0)<=0||(gasOnly&&num("stag_gas_seconds",0)<seconds-0.001))throw new IllegalArgumentException();}
- private void saveCoef(double c){if(!(c>0)||!Double.isFinite(c))throw new IllegalArgumentException();prefs.edit().putLong("gc_coef",Double.doubleToLongBits(c)).apply();refresh();}
- private JSONArray fills(){try{return new JSONArray(prefs.getString("fills","[]"));}catch(Exception e){return new JSONArray();}}
- private void saveFill(){try{double k=value(km),l=value(litres);Decoder.average(l,k);if(k>100000||l>10000)throw new IllegalArgumentException();JSONArray a=fills();a.put(new JSONObject().put("km",k).put("l",l));prefs.edit().putString("fills",a.toString()).apply();km.setText("");litres.setText("");refresh();}catch(Exception e){toast("Проверьте пробег и литры");}}
+ private void calibrateFill(){
+  final double k,l,reference,current;
+  final long generation;
+  final FillCalibration.Result r;
+  try{
+   k=value(km);l=value(litres);
+   synchronized(StagMonitorService.BAR_LOCK){
+    generation=prefs.getLong("fuel_totals_generation",0);
+    reference=num("fuel_total_gas",0);
+    current=FuelModel.effectiveCoefficient(num("gc_coef",0));
+    r=FillCalibration.calculate(k,l,reference,current);
+   }
+  }catch(IllegalArgumentException ex){
+   toast(ex.getMessage()==null?"Введите пробег и литры за один период":ex.getMessage());return;
+  }
+  String message="Фактический расход: "+fmt(r.actualMean)+" л/100 км\n"
+   +"Расчётный за тот же пробег: "+fmt(r.estimatedMean)+" л/100 км\n"
+   +"Заправлено: "+fmt(l)+" л; учтено программой: "+fmt(r.estimatedLitres)+" л\n"
+   +"Поправка к текущей калибровке: ×"+String.format(Locale.ROOT,"%.3f",r.multiplier)+"\n\n"
+   +"Подтверди, что счётчики были сброшены после предыдущей полной заправки, а STAG учитывал газ за весь этот пробег. Пропуски связи могут исказить калибровку. Настройки газового блока и ранее начисленная стоимость поездок не изменятся.";
+  new AlertDialog.Builder(this).setTitle("Калибровка газа").setMessage(message)
+   .setNegativeButton("Отмена",null).setPositiveButton("Применить",(d,w)->{
+    synchronized(StagMonitorService.BAR_LOCK){
+     if(prefs.getLong("fuel_totals_generation",0)!=generation ||
+        Math.abs(num("fuel_total_gas",0)-reference)>0.01 ||
+        FuelModel.effectiveCoefficient(num("gc_coef",0))!=current){
+      toast("Счётчик изменился. Повтори расчёт на стоянке.");return;
+     }
+     if(!prefs.edit().putLong("gc_coef",Double.doubleToLongBits(r.coefficient))
+       .putLong("fill_cal_km",Double.doubleToLongBits(k))
+       .putLong("fill_cal_litres",Double.doubleToLongBits(l))
+       .putLong("fill_cal_factor",Double.doubleToLongBits(r.multiplier)).commit()){
+      toast("Не удалось сохранить калибровку");return;
+     }
+    }
+    km.setText("");litres.setText("");refresh();
+    toast("Калибровка газа сохранена");
+   }).show();
+ }
  private void refresh(){
   if(clockSwitch!=null){boolean checked=ClockGuardService.enabled(prefs);if(clockSwitch.isChecked()!=checked)clockSwitch.setChecked(checked);clockStatus.setText(prefs.getString(ClockGuardService.STATUS,checked?"Ожидание проверки времени • требуется root":"Выключено"));}
-  double saved=num("gc_coef",0);boolean calibrated=FuelModel.calibrated(saved);double c=FuelModel.effectiveCoefficient(saved);
+  double c=FuelModel.effectiveCoefficient(num("gc_coef",0));
   long now=SystemClock.elapsedRealtime(),age=now-prefs.getLong("stag_at",0),obdAge=now-prefs.getLong("obd_at",0);
   boolean stag=StagMonitorService.active,obd=ObdMonitorService.active;
   double speed=num("obd_speed",Double.NaN),flow=FuelModel.lph(c,num("gas_display_rate",Double.NaN));
@@ -243,8 +249,6 @@ public final class MainActivity extends Activity {
   priceLabel.setText(KloPrices.description(prefs)+" • цены фиксируются на начало поездки");
   double distance=num("trip_metres",0),exposure=num("trip_exposure",0),uncovered=num("trip_uncovered",0);
   double tripMean=distance>=100?100000*exposure*c/distance:Double.NaN;
-  JSONArray a=fills();double k=0,l=0;StringBuilder h=new StringBuilder("История заправок\n");
-  for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o==null)continue;double x=o.optDouble("km"),y=o.optDouble("l");if(!Double.isFinite(x)||!Double.isFinite(y)||x<=0||y<0)continue;k+=x;l+=y;if(i>=a.length()-10)h.append(fmt(x)).append(" км / ").append(fmt(y)).append(" л = ").append(fmt(Decoder.average(y,x))).append(" л/100 км\n");}
   String meanLabel=lastMode==1?"Бензин • учёт газа приостановлен":Double.isFinite(average)
    ?(fresh&&speedFresh?"Средний за текущий период":"Последний средний за текущий период")
    :"Средний: ожидаем достоверный пробег";
@@ -258,9 +262,10 @@ public final class MainActivity extends Activity {
   String os=obd?prefs.getString("obd_state","OBD подключение"):"OBD выключен";
   status.setText(ss+"\n"+os+(speedFresh?" • "+fmt(speed)+" км/ч":"")+"\n"+meanLabel+" • газ "+fmt(periodDistance/1000)+" км / бензин "+fmt(petrolDistance/1000)+" км");
   telemetry.setText("OBD: "+prefs.getString("elm_detail","ещё нет ответов ELM327")+"\n"+prefs.getString("stag_latest","Нет кадров")+"\nКадров: "+prefs.getInt("stag_frames",0)+" • учтено STAG: "+fmt(num("stag_seconds",0))+" с\nПропуски STAG: "+fmt(num("stag_gaps",0))+" с • неполное покрытие скорости: "+fmt(uncovered)+" с\nСредний за полный сеанс: "+(Double.isFinite(tripMean)?fmt(tripMean)+" л/100 км":"—")+"\nПробег GPS/навигатор/OBD: "+String.format(Locale.forLanguageTag("ru"),"%.3f",num("obd_m",0)/1000)+" км");
-  calStatus.setText(calibrated?"Коэффициент сохранён • расчётные литры за сеанс: "+fmt(c*num("stag_exposure",0)):"Штатная формула STAG, параметры 0x7C из журнала от 05.12.2026. Дополнительная калибровка не задана.");
-  if(k>0)h.append("Средний по заправкам: ").append(fmt(Decoder.average(l,k))).append(" л/100 км");
-  history.setText(h.toString());
+  double lastKm=num("fill_cal_km",0),lastLitres=num("fill_cal_litres",0);
+  String last=lastKm>0&&lastLitres>0?"\nПоследняя калибровка: "+fmt(100*lastLitres/lastKm)+" л/100 км ("+fmt(lastKm)+" км / "+fmt(lastLitres)+" л)":"";
+  calStatus.setText("Учтено газа после сброса: "+fmt(FuelTotals.gasLitres(num("fuel_total_gas",0),c))+" л"
+   +"\nКоэффициент к штатному: ×"+String.format(Locale.ROOT,"%.3f",c/FuelModel.DEFAULT_COEFFICIENT)+last);
   if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}
  }
  private boolean exportingJournal;
