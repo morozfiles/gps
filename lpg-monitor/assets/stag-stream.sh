@@ -51,6 +51,39 @@ session_owner_alive(){
  case "$2" in ""|*[!0-9]*) return 1;; esac
  [ "$(session_tick "$1")" = "$2" ]
 }
+# A bridge from a previous app instance can survive Android process death.
+# Only request graceful termination of our own recorded shell. Never kill
+# blink, a generic nc/logcat process, or a process whose PID was reused.
+session_owned_bridge(){
+ candidate=$1; candidate_tick=$2
+ [ "$candidate" != "$$" ] || return 1
+ session_owner_alive "$candidate" "$candidate_tick" || return 1
+ [ "$(awk '/^Uid:/{print $2}' "/proc/$candidate/status" 2>/dev/null)" = 0 ] || return 1
+ case "$(cat "/proc/$candidate/comm" 2>/dev/null)" in sh|ash|bash|mksh) ;; *) return 1;; esac
+ command_line=$(tr '\000' ' ' < "/proc/$candidate/cmdline" 2>/dev/null) || return 1
+ case "$command_line" in
+  *'# Fixed local STAG reader bridge. stdin accepts only INIT/INFO/LIVE/STOP.'*'mac=142B2FD95496; sock=/dev/socket/goc_spp'*) ;;
+  *) return 1;;
+ esac
+ session_owner_alive "$candidate" "$candidate_tick"
+}
+session_request_old_stop(){
+ [ -d "$lock" ] && [ ! -L "$lock" ] && [ -f "$lock/owner" ] &&
+  [ ! -L "$lock/owner" ] || return 1
+ [ "$(stat -c '%u:%a' "$lock" 2>/dev/null)" = "0:700" ] || return 1
+ read -r stale_pid stale_tick stale_extra < "$lock/owner" || return 1
+ [ -z "$stale_extra" ] || return 1
+ session_owned_bridge "$stale_pid" "$stale_tick" || return 1
+ # Confirm that the recorded owner did not change during inspection.
+ read -r verify_pid verify_tick verify_extra < "$lock/owner" || return 1
+ [ "$verify_pid:$verify_tick" = "$stale_pid:$stale_tick" ] &&
+  [ -z "$verify_extra" ] || return 1
+ session_owned_bridge "$stale_pid" "$stale_tick" || return 1
+ # TERM invokes the existing targeted cleanup trap. Do not use KILL:
+ # no new connection until the original guard has actually been released.
+ kill -TERM "$stale_pid" 2>/dev/null || return 1
+ echo "RELEASE_EVENT OLD_OWN_BRIDGE_STOP_REQUEST pid=$stale_pid tick=$stale_tick" >&2
+}
 session_legacy_busy(){
  # Ignore this invocation and its launching ancestors; the script text
  # is also present in their command line.
@@ -97,7 +130,10 @@ session_recover(){
   read -r old_pid old_tick extra < "$lock/owner" || return 1
   case "$old_pid:$old_tick" in *[!0-9:]*|:*|*:) return 1;; esac
   [ -z "$extra" ] || return 1
-  session_owner_alive "$old_pid" "$old_tick" && return 1
+  if session_owner_alive "$old_pid" "$old_tick"; then
+   session_request_old_stop && echo "RELEASE_EVENT WAITING_OLD_BRIDGE_EXIT" >&2
+   return 1
+  fi
  fi
  # Check twice so a just-started legacy bridge is not mistaken for residue.
  session_legacy_busy && return 1
@@ -132,7 +168,11 @@ if command -v flock >/dev/null 2>&1; then
   case "$lock_error" in
    *"Bad file descriptor"*|*"Invalid argument"*|*"Permission denied"*|*"Operation not supported"*|*usage:*|*Usage:*)
     echo LOCAL_GUARD_ERROR >&2;;
-   *) echo SESSION_LOCKED >&2;;
+   *) if session_request_old_stop; then
+       echo SESSION_LOCKED_OLD_BRIDGE_STOPPING >&2
+      else
+       echo SESSION_LOCKED_GUARD >&2
+      fi;;
   esac
   exit 1
  fi
@@ -142,11 +182,12 @@ else
 fi
 if ! (umask 077; mkdir "$lock") 2>/dev/null; then
  [ "$can_recover" = 1 ] && session_recover &&
-  (umask 077; mkdir "$lock") || { if [ "$can_recover" = 0 ]; then echo LOCAL_GUARD_ERROR >&2; else echo SESSION_LOCKED >&2; fi; exit 1; }
+  (umask 077; mkdir "$lock") || { if [ "$can_recover" = 0 ]; then echo LOCAL_GUARD_ERROR >&2; else echo SESSION_LOCKED_DIRECTORY >&2; fi; exit 1; }
 fi
 tick=$(session_tick "$$")
 case "$tick" in ""|*[!0-9]*) rmdir "$lock"; exit 1;; esac
 printf '%s %s\n' "$$" "$tick" > "$lock/owner" || { rm -f "$lock/owner"; rmdir "$lock"; exit 1; }
+echo "RELEASE_EVENT LOCAL_GUARD_ACQUIRED pid=$$" >&2
 job=; capture=; clean=0; opened=0; confirmed=0; closing=0; baseline=0
 # Determine a still-owned target instance from this session's lifecycle events.
 # The exact blink build uses SH + ASCII digit for one SPP instance.
@@ -260,6 +301,7 @@ baseline=$(wc -l < "$lock/log")
 nc -U "$sock" < "$lock/input" 2>/dev/null 9>&- & job=$!
 exec 4<>"$lock/input"
 opened=1
+echo TARGET_CONNECTING >&2
 printf %s "$mac" >&4 || exit 1
 confirmed=0
 for t in $(seq 1 12); do

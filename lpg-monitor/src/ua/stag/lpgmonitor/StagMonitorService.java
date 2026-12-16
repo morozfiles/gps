@@ -274,7 +274,10 @@ public final class StagMonitorService extends Service {
     if(blocked&&ResumePolicy.mayRecheckLock(localExitVerified,releaseState,stopReason)){
      // Recheck the exclusive guard; never open a competing session.
      blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;
-     retryStatus("STAG • локальный сеанс ещё занят • №"+connectionAttempt,retryAt);
+     String local=bridgeStatus.contains("OLD_BRIDGE_STOPPING")?"завершаю старый процесс":
+      bridgeStatus.contains("GUARD")?"локальная блокировка (flock)":
+      bridgeStatus.contains("DIRECTORY")?"локальная блокировка (каталог)":"локальный сеанс ещё занят";
+     retryStatus("STAG • "+local+" • №"+connectionAttempt,retryAt);
     }else if(blocked&&ResumePolicy.mayProbe(localExitVerified,releaseState,stopReason,probeUsed)){
      probeUsed=true;blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.UNVERIFIED_RELEASE_COOLDOWN_MS;
      retryStatus(stopReason+" • отключение Novacar не подтверждено; безопасная проверка",retryAt);
@@ -307,6 +310,7 @@ public final class StagMonitorService extends Service {
    bridge=new ProcessBuilder("su","-c",script).start();final java.lang.Process proc=bridge;
    control=proc.getOutputStream();
    err=new Thread(()->{try(BufferedReader r=new BufferedReader(new InputStreamReader(proc.getErrorStream(),StandardCharsets.UTF_8))){String line;while((line=r.readLine())!=null){if("TARGET_READY".equals(line))ready=true;
+    else if("TARGET_CONNECTING".equals(line)){bridgeStatus=line;publish("STAG • поиск адаптера Novacar • №"+connectionAttempt,false);}
     else if(line.startsWith("TARGET_DISCONNECT_OBSERVED")||line.startsWith("TARGET_RELEASE_UNVERIFIED")||line.startsWith("TARGET_CONNECTION_NOT_CONFIRMED")){releaseState=line;}
     else if(line.startsWith("RELEASE_EVENT")||line.startsWith("LOCAL_CLOSE_DONE")){synchronized(releaseLog){if(releaseLog.length()<12000)releaseLog.append(line).append('\n');}}
     else bridgeStatus=line;}}catch(IOException ignored){}},"STAG-status");err.start();
