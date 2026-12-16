@@ -3,7 +3,43 @@ import java.nio.file.*;
 public final class PetrolModelTest{
  static void check(boolean b){if(!b)throw new AssertionError();}
  static void eq(double a,double b){if(!Double.isFinite(a)||Math.abs(a-b)>1e-7)throw new AssertionError(a+" != "+b);}
+ static void put(byte[] b,int offset,int count,long value){
+  for(int i=count-1;i>=0;i--){b[offset+i]=(byte)value;value>>>=8;}
+ }
+ static Decoder.Sample frame(int mode,int rpm,int petrol,int gas,int gc){
+  byte[] b=new byte[109];put(b,16,2,rpm);put(b,21,1,mode);
+  for(int i=0;i<4;i++){put(b,26+4*i,4,petrol);put(b,58+4*i,4,gas);}
+  put(b,101,4,gc);return new Decoder.Sample(b);
+ }
+ static void warmup(){
+  // Synthetic unknown mode: real cold-start code is not captured yet.
+  Decoder.Sample warm=frame(2,967,554,0,0);
+  check(PetrolModel.effectiveMode(warm)==1);
+  eq(PetrolModel.referenceLph(warm),PetrolModel.referenceLph(frame(1,967,554,0,0)));
+  eq(PetrolModel.gasRate(warm),0);
+  check(PetrolModel.effectiveMode(frame(2,967,554,1,0))==0);
+  check(PetrolModel.effectiveMode(frame(2,967,554,0,1))==0);
+  check(PetrolModel.effectiveMode(frame(2,0,554,0,0))==0);
+  check(PetrolModel.effectiveMode(frame(2,967,0,0,0))==0);
+  check(PetrolModel.effectiveMode(frame(2,967,30000,0,0))==0);
+  check(PetrolModel.effectiveMode(frame(10,967,554,0,0))==10);
+  eq(PetrolModel.referenceLph(frame(10,967,554,0,0)),0);
+  FuelTotals totals=new FuelTotals();TripCost cost=new TripCost();
+  for(long t=1000;t<=121000;t+=1000){
+   int mode=PetrolModel.effectiveMode(warm);double lph=PetrolModel.referenceLph(warm);
+   totals.accept(t,warm.rpm,mode,0,lph);
+   cost.accept(t,warm.rpm,mode,0,lph,57.4,74.2);
+  }
+  eq(totals.petrol,PetrolModel.referenceLph(warm)/30);
+  eq(cost.petrol,totals.petrol);eq(cost.gas,0);
+  check(TripCost.cost(cost.started,cost.gas,cost.petrol,cost.gasPrice,cost.petrolPrice)>0);
+  check(OverlayText.selectedFuel(10,1,true,0)==10);
+  check(OverlayText.selectedFuel(10,1,true,5)==10);
+  check(OverlayText.selectedFuel(10,1,true,6)==1);
+  check(OverlayText.selectedFuel(1,10,true,6)==10);
+ }
  public static void main(String[] args)throws Exception{
+  warmup();
   Decoder.Report r=Decoder.parse(Files.readString(Paths.get(args[0])));
   for(Decoder.Sample s:r.samples){
    if(s.mode==10){eq(PetrolModel.referenceLph(s),0);check(PetrolModel.gasRate(s)>0);}

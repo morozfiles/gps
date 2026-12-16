@@ -325,7 +325,7 @@ public final class StagMonitorService extends Service {
    while(!stop){
     guard();if(ResumePolicy.slept(sessionClock,sleepClock()))throw new InterruptedIOException("Пробуждение магнитолы");send(control,"LIVE");byte[] bytes=response(0x94,109,8000);
     String hex=StagFrames.hex(bytes);Decoder.Sample s=Decoder.frame(hex);
-    lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);fuelMode=s.mode;engineRpm=s.rpm;gasRate=PetrolModel.gasRate(s);petrolRate=PetrolModel.referenceLph(s);model.add(s,now);
+    lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);fuelMode=PetrolModel.effectiveMode(s);engineRpm=s.rpm;gasRate=PetrolModel.gasRate(s);petrolRate=PetrolModel.referenceLph(s);model.add(s,now);
     // Read speed, timestamp and distance from one atomic preferences snapshot.
     Map<String,?> snapshot=prefs.getAll();
     Object speedValue=snapshot.get("obd_speed"),atValue=snapshot.get("obd_at");
@@ -339,19 +339,19 @@ public final class StagMonitorService extends Service {
     synchronized(BAR_LOCK){
      syncBarReset();syncFuelTotalsReset();
      long wall=System.currentTimeMillis();
-     bar.acceptGas(wall,lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),speed,obd,source,gaps,odometer,s.mode);
-     petrolBar.acceptPetrol(wall,lastFrame,petrolRate,speed,obd,source,gaps,odometer,s.mode);
+     bar.acceptGas(wall,lastFrame,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),speed,obd,source,gaps,odometer,fuelMode);
+     petrolBar.acceptPetrol(wall,lastFrame,petrolRate,speed,obd,source,gaps,odometer,fuelMode);
      if(!paused&&wakeGeneration==sessionGeneration){
-      trayFuel=OverlayText.selectedFuel(trayFuel,OverlayText.indicatorMode(s.mode,true,s.rpm),obd,speed);
-      totals.accept(lastFrame,s.rpm,s.mode,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),petrolRate);
+      trayFuel=OverlayText.selectedFuel(trayFuel,OverlayText.indicatorMode(fuelMode,true,s.rpm),obd,speed);
+      totals.accept(lastFrame,s.rpm,fuelMode,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),petrolRate);
       double coef=FuelModel.effectiveCoefficient(Double.longBitsToDouble(prefs.getLong("gc_coef",0)));
       double pk=PetrolModel.multiplier(Double.longBitsToDouble(prefs.getLong("petrol_factor",Double.doubleToLongBits(1))));
-      journey.accept(lastFrame,s.rpm,s.mode,FuelModel.lph(coef,gasRate),petrolRate*pk,KloPrices.gas(prefs),KloPrices.petrol(prefs));
+      journey.accept(lastFrame,s.rpm,fuelMode,FuelModel.lph(coef,gasRate),petrolRate*pk,KloPrices.gas(prefs),KloPrices.petrol(prefs));
      }
      KloPrices.refresh(prefs);
     }
-    trip.add(now,gasRate,s.mode,odometer,gaps,obd&&s.mode==10);
-    latest=(s.mode==10?"ГАЗ":s.mode==1?"БЕНЗИН":"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
+    trip.add(now,gasRate,fuelMode,odometer,gaps,obd&&fuelMode==10);
+    latest=(fuelMode==10?"ГАЗ":fuelMode==1?(s.mode==1?"БЕНЗИН":"БЕНЗИН (прогрев, по форсункам)"):"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nРежим STAG: "+s.mode+" → "+fuelMode+"\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
     byte[] line=("LIVE_OK "+model.total.frames+" uptime="+String.format(Locale.ROOT,"%.3f",now)+"\nFRAME cmd=94 len=109 CHECKSUM_OK hex="+hex+"\n").getBytes(StandardCharsets.UTF_8);
     if(logBytes+line.length>3500000){journal.close();journal=openFileOutput(JOURNAL,MODE_PRIVATE);logBytes=0;}
     journal.write(line);logBytes+=line.length;publish("STAG подключён",true);

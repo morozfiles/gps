@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.42",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.48",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -90,7 +90,8 @@ public final class MainActivity extends Activity {
    new AlertDialog.Builder(this).setMessage("Для GPS сразу после загрузки Android может требовать доступ к геолокации «Разрешать всегда». Это необязательно: без него останутся OBD и навигатор. Разрешение меняется только вами в настройках Android.").setNegativeButton("Отмена",null).setPositiveButton("Настройки",(d,w)->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));}catch(Exception ex){toast("Откройте разрешения приложения вручную");}}).show();
   });
   telemetry=label(details,"Нет телеметрии",17);
-  button(details,"Сохранить журнал STAG").setOnClickListener(v->{if(!getFileStreamPath(StagMonitorService.JOURNAL).exists()){toast("Нет журнала");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"STAG-telemetry.txt");startActivityForResult(i,2);});
+  button(details,"Сохранить журнал STAG в Download (TXT)").setOnClickListener(v->exportJournal(false));
+  button(details,"Поделиться журналом STAG (TXT)").setOnClickListener(v->exportJournal(true));
   label(details,"Калибровка расхода STAG",22).setTextColor(GREEN);
   calStatus=label(details,"",16);
   label(details,"Расход по алгоритму STAG Gas Computer 0.60.1: PID 0x67, конфигурация 0x7C из журнала вашего блока от 05.12.2026 (1395177 / 45). Настройки блока не изменяются.",15);
@@ -262,5 +263,29 @@ public final class MainActivity extends Activity {
   history.setText(h.toString());
   if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}
  }
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==2&&result==RESULT_OK&&data!=null&&data.getData()!=null){try(InputStream in=openFileInput(StagMonitorService.JOURNAL);OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException();byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);toast("Журнал сохранён");}catch(Exception e){toast("Не удалось сохранить журнал");}}}
+ private boolean exportingJournal;
+ private void exportJournal(boolean share){
+  if(exportingJournal){toast("Журнал уже сохраняется");return;}
+  if(!getFileStreamPath(StagMonitorService.JOURNAL).exists()){toast("Нет журнала");return;}
+  exportingJournal=true;
+  new Thread(()->{
+   try{
+    JournalExport.Saved saved=JournalExport.save(this,StagMonitorService.JOURNAL);
+    runOnUiThread(()->{
+     exportingJournal=false;
+     if(isFinishing()||isDestroyed())return;
+     toast("Сохранено: Download/"+saved.name);
+     if(share){
+      Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain")
+       .putExtra(Intent.EXTRA_STREAM,saved.uri)
+       .setClipData(ClipData.newUri(getContentResolver(),saved.name,saved.uri))
+       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      try{startActivity(Intent.createChooser(send,"Отправить журнал STAG"));}
+      catch(ActivityNotFoundException e){toast("Файл сохранён в Download; отправь его вручную");}
+     }
+    });
+   }catch(Exception e){runOnUiThread(()->{exportingJournal=false;
+    if(!isFinishing()&&!isDestroyed())toast("Не удалось сохранить журнал: "+e.getMessage());});}
+  },"STAG-journal-export").start();
+ }
 }
