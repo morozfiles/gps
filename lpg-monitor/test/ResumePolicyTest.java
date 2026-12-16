@@ -12,11 +12,11 @@ public final class ResumePolicyTest{
   check(ResumePolicy.hardBlock(true,"TARGET_RELEASE_UNKNOWN","SESSION_LOCKED"));
   check(ResumePolicy.hardBlock(false,"TARGET_DISCONNECT_OBSERVED","lost"));
   check(ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG",false));
-  check(!ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG",true));
+  for(int attempt=0;attempt<100;attempt++)check(ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG",true));
   check(!ResumePolicy.mayProbe(false,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG",false));
   check(!ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG SESSION_LOCKED",false));
   check(!ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG DIFFERENT_BLINK",false));
-  check(!ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG LOCAL_LOCK_REMOVE_FAILED",false));
+  check(ResumePolicy.mayProbe(true,"TARGET_RELEASE_UNVERIFIED","Нет ответа STAG LOCAL_LOCK_REMOVE_FAILED",false));
   for(int attempt=0;attempt<100;attempt++)check(ResumePolicy.mayRecheckLock(true,"","SESSION_LOCKED"));
   check(!ResumePolicy.mayRecheckLock(false,"","SESSION_LOCKED"));
   check(!ResumePolicy.mayRecheckLock(true,"TARGET_RELEASE_UNVERIFIED","SESSION_LOCKED"));

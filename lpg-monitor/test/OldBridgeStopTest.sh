@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source <(sed -n '/^session_tick(){/,/^session_legacy_busy(){/{ /^session_legacy_busy(){/d; p; }' lpg-monitor/assets/stag-stream.sh)
+source <(sed -n '/^session_tick(){/,/^session_fifo_holder(){/{ /^session_fifo_holder(){/d; p; }' lpg-monitor/assets/stag-stream.sh)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 lock="$tmp/lock"; mkdir "$lock"

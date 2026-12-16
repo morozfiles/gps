@@ -225,7 +225,7 @@ public final class StagMonitorService extends Service {
   }
  }
  private String retryMessage(){
-  if(bridgeStatus.contains("LOCAL_GUARD_ERROR"))return "STAG • ошибка локального канала";
+  if(bridgeStatus.contains("LOCAL_GUARD_ERROR")||bridgeStatus.contains("LOCAL_WORKDIR_ERROR"))return "STAG • ошибка локального канала";
   if(bridgeStatus.contains("NO_GOC_SOCKET"))return "STAG • Bluetooth магнитолы недоступен";
   if(bridgeStatus.contains("NO_TARGET_CONFIRMATION"))return "STAG • адаптер Novacar недоступен";
   if(stopReason.contains("Нет ответа STAG"))return "STAG • адаптер не отвечает";
@@ -276,11 +276,11 @@ public final class StagMonitorService extends Service {
      blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;
      String local=bridgeStatus.contains("OLD_BRIDGE_STOPPING")?"завершаю старый процесс":
       bridgeStatus.contains("GUARD")?"локальная блокировка (flock)":
-      bridgeStatus.contains("DIRECTORY")?"локальная блокировка (каталог)":"локальный сеанс ещё занят";
+      bridgeStatus.contains("LIVE_PROCESS")?"ожидаю завершения старого процесса":"локальный сеанс ещё занят";
      retryStatus("STAG • "+local+" • №"+connectionAttempt,retryAt);
     }else if(blocked&&ResumePolicy.mayProbe(localExitVerified,releaseState,stopReason,probeUsed)){
      probeUsed=true;blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.UNVERIFIED_RELEASE_COOLDOWN_MS;
-     retryStatus(stopReason+" • отключение Novacar не подтверждено; безопасная проверка",retryAt);
+     retryStatus("STAG • связь потеряна, ожидаю адаптер Novacar • №"+connectionAttempt,retryAt);
     }else if(ResumePolicy.retry(failures,blocked)){
      retryAt=SystemClock.elapsedRealtime()+ResumePolicy.delay(failures);
      retryStatus(retryMessage()+" • №"+connectionAttempt,retryAt);

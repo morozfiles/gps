@@ -5,6 +5,11 @@ mac=142B2FD95496; sock=/dev/socket/goc_spp
 [ "$(sha256sum /system/bin/blink | cut -d ' ' -f 1)" = 3c5d996500a560fd3301f62728b8d0b2ea87e2ba3852bd285f495607575c8d7a ] || { echo DIFFERENT_BLINK; exit 1; }
 boot=$(cat /proc/sys/kernel/random/boot_id); [ -n "$boot" ] || exit 1
 lock=/data/local/tmp/fyt-remote-$boot
+# Diagnostics share the streaming guard; never overlap a running monitor.
+command -v flock >/dev/null 2>&1 || { echo LOCAL_GUARD_ERROR; exit 1; }
+(umask 077; : >> "$lock.guard") || exit 1
+exec 9>>"$lock.guard" || exit 1
+flock -n 0 <&9 || { echo TEST_ALREADY_RUNNING; exit 1; }
 (umask 077; mkdir "$lock") || { echo TEST_ALREADY_RUNNING_OR_PREVIOUS_FAILED; exit 1; }
 capture=; job=; producer=; passed=0
 cleanup(){

@@ -84,70 +84,50 @@ session_request_old_stop(){
  kill -TERM "$stale_pid" 2>/dev/null || return 1
  echo "RELEASE_EVENT OLD_OWN_BRIDGE_STOP_REQUEST pid=$stale_pid tick=$stale_tick" >&2
 }
-session_legacy_busy(){
- # Ignore this invocation and its launching ancestors; the script text
- # is also present in their command line.
- ancestors=" $$ "
- parent=$$
- while [ "$parent" -gt 1 ] 2>/dev/null; do
-  parent=$(awk '/^PPid:/{print $2}' "/proc/$parent/status" 2>/dev/null)
-  case "$parent" in ""|*[!0-9]*|0) break;; esac
-  ancestors="$ancestors$parent "
- done
- for proc in /proc/[0-9]*; do
-  pid=${proc##*/}
-  case "$ancestors" in *" $pid "*) continue;; esac
-  comm=$(cat "$proc/comm" 2>/dev/null) || continue
-  case "$comm" in
-   sh|ash|bash|mksh|su|nc|netcat|logcat|toybox|busybox|magisk*)
-    # Legacy bridge shell (before it has opened any files).
-    cmd=$(tr '\000' ' ' < "$proc/cmdline" 2>/dev/null)
-    case "$cmd" in
-     *fyt-remote-*SESSION_LOCKED*|*fyt-remote-*TEST_ALREADY_RUNNING_OR_PREVIOUS_FAILED*) return 0;;
-    esac
-    # A surviving nc/logcat or shell can still hold the local channel.
-    if ls -l "$proc/fd" 2>/dev/null | grep -F "$lock/" >/dev/null; then return 0; fi
-    ;;
+# A leftover directory is not a lock. Only a live recorded owner or
+# a real process holding the session FIFO can prevent opening a new socket.
+# Run in the parent shell, not a command substitution. No command-line
+# substring scan: that used to mistake our own launcher for a live session.
+session_fifo_holder(){
+ session_dir=$1
+ [ -p "$session_dir/input" ] && [ ! -L "$session_dir/input" ] || return 1
+ for process in /proc/[0-9]*; do
+  holder_pid=${process##*/}
+  [ "$holder_pid" != "$$" ] || continue
+  holder_target=$(readlink "$process/fd/0" 2>/dev/null) || continue
+  [ "$holder_target" = "$session_dir/input" ] || [ "$holder_target" = "$session_dir/input (deleted)" ] || continue
+  # A surviving local nc is our socket client only when its exact command,
+  # UID and FIFO all agree. Never signal blink or unrelated Bluetooth apps.
+  holder_tick=$(session_tick "$holder_pid")
+  holder_cmd=$(tr '\000' ' ' < "$process/cmdline" 2>/dev/null)
+  case "$holder_cmd" in
+   'nc -U /dev/socket/goc_spp '|' /system/bin/nc -U /dev/socket/goc_spp '|'/system/bin/nc -U /dev/socket/goc_spp '|'/system/bin/toybox nc -U /dev/socket/goc_spp '|'toybox nc -U /dev/socket/goc_spp ')
+    if [ "$(awk '/^Uid:/{print $2}' "$process/status" 2>/dev/null)" = 0 ] &&
+       session_owner_alive "$holder_pid" "$holder_tick" &&
+       [ "$(readlink "$process/fd/0" 2>/dev/null)" = "$holder_target" ]; then
+     kill -TERM "$holder_pid" 2>/dev/null &&
+      echo "RELEASE_EVENT ORPHAN_LOCAL_SOCKET_STOP pid=$holder_pid" >&2
+    fi;;
   esac
+  echo "RELEASE_EVENT LIVE_FIFO_HOLDER pid=$holder_pid" >&2
+  return 0
  done
  return 1
 }
-session_recover(){
- [ -d "$lock" ] && [ ! -L "$lock" ] || return 1
- [ "$(stat -c '%u:%a' "$lock" 2>/dev/null)" = "0:700" ] || return 1
- # Never recover an unknown diagnostic lock or follow a symlink.
- for entry in "$lock"/* "$lock"/.[!.]* "$lock"/..?*; do
-  [ -e "$entry" ] || [ -L "$entry" ] || continue
-  [ ! -L "$entry" ] || return 1
-  case "${entry##*/}" in
-   owner|log) [ -f "$entry" ] || return 1;;
-   input) [ -p "$entry" ] || return 1;;
-   *) return 1;;
-  esac
- done
- old_pid=; old_tick=
- if [ -s "$lock/owner" ]; then
-  read -r old_pid old_tick extra < "$lock/owner" || return 1
-  case "$old_pid:$old_tick" in *[!0-9:]*|:*|*:) return 1;; esac
-  [ -z "$extra" ] || return 1
-  if session_owner_alive "$old_pid" "$old_tick"; then
-   session_request_old_stop && echo "RELEASE_EVENT WAITING_OLD_BRIDGE_EXIT" >&2
-   return 1
+session_existing_busy(){
+ existing_dir=$1
+ [ -d "$existing_dir" ] && [ ! -L "$existing_dir" ] || return 1
+ if [ -f "$existing_dir/owner" ] && [ ! -L "$existing_dir/owner" ]; then
+  read -r existing_pid existing_tick existing_extra < "$existing_dir/owner" || true
+  if [ -z "$existing_extra" ] && session_owner_alive "$existing_pid" "$existing_tick"; then
+   # The recorded old shell is still alive. Request its normal cleanup.
+   lock="$existing_dir"
+   session_request_old_stop
+   echo "RELEASE_EVENT LIVE_PREVIOUS_OWNER pid=$existing_pid" >&2
+   return 0
   fi
  fi
- # Check twice so a just-started legacy bridge is not mistaken for residue.
- session_legacy_busy && return 1
- sleep 1
- session_legacy_busy && return 1
- [ -z "$old_pid" ] || [ -s "$lock/owner" ] || return 1
- if [ -s "$lock/owner" ]; then
-  read -r current_pid current_tick extra < "$lock/owner" || return 1
-  [ "$current_pid:$current_tick" = "$old_pid:$old_tick" ] || return 1
-  session_owner_alive "$current_pid" "$current_tick" && return 1
- fi
- rm -f "$lock/input" "$lock/log" "$lock/owner" || return 1
- rmdir "$lock" || return 1
- echo "RELEASE_EVENT STALE_LOCAL_LOCK_RECOVERED" >&2
+ session_fifo_holder "$existing_dir"
 }
 # Android mksh marks descriptors opened by exec above 2 close-on-exec.
 # Explicitly duplicate the already-open guard onto stdin for the flock
@@ -155,38 +135,34 @@ session_recover(){
 session_flock(){
  flock "$1" 0 <&9
 }
-# Keep the old exclusive guard for compatibility; flock, where available,
-# additionally serializes recovery and is released by the kernel on exit.
-# Do not auto-recover without the kernel guard.
-if command -v flock >/dev/null 2>&1; then
- (umask 077; : >> "$lock.guard") || exit 1
- exec 9>>"$lock.guard" || exit 1
- lock_error=$(session_flock -n 2>&1)
- lock_result=$?
- if [ "$lock_result" != 0 ]; then
-  echo "RELEASE_EVENT FLOCK_EXIT=$lock_result $lock_error" >&2
-  case "$lock_error" in
-   *"Bad file descriptor"*|*"Invalid argument"*|*"Permission denied"*|*"Operation not supported"*|*usage:*|*Usage:*)
-    echo LOCAL_GUARD_ERROR >&2;;
-   *) if session_request_old_stop; then
-       echo SESSION_LOCKED_OLD_BRIDGE_STOPPING >&2
-      else
-       echo SESSION_LOCKED_GUARD >&2
-      fi;;
-  esac
-  exit 1
- fi
- can_recover=1
-else
- can_recover=0
+# One kernel-owned guard, shared with older versions. The file is never
+# deleted; its presence does not mean it is locked. Working directories
+# are private to each attempt, so a failed rmdir cannot prevent reconnect.
+legacy="$lock"
+# Keep the admission guard even while investigating legacy sessions.
+if ! command -v flock >/dev/null 2>&1; then echo LOCAL_GUARD_ERROR >&2; exit 1; fi
+(umask 077; : >> "$legacy.guard") || { echo LOCAL_GUARD_ERROR >&2; exit 1; }
+exec 9>>"$legacy.guard" || { echo LOCAL_GUARD_ERROR >&2; exit 1; }
+lock_error=$(session_flock -n 2>&1)
+lock_result=$?
+if [ "$lock_result" != 0 ]; then
+ echo "RELEASE_EVENT FLOCK_EXIT=$lock_result $lock_error" >&2
+ case "$lock_error" in
+  *"Bad file descriptor"*|*"Invalid argument"*|*"Permission denied"*|*"Operation not supported"*|*usage:*|*Usage:*) echo LOCAL_GUARD_ERROR >&2;;
+  *) echo SESSION_LOCKED_GUARD >&2;;
+ esac
+ exit 1
 fi
-if ! (umask 077; mkdir "$lock") 2>/dev/null; then
- [ "$can_recover" = 1 ] && session_recover &&
-  (umask 077; mkdir "$lock") || { if [ "$can_recover" = 0 ]; then echo LOCAL_GUARD_ERROR >&2; else echo SESSION_LOCKED_DIRECTORY >&2; fi; exit 1; }
-fi
+can_recover=1
+# The old fixed directory and abandoned per-session directories are never
+# used as admission locks. Check only actual live owners/socket clients.
+for previous in "$legacy" "$legacy".session.*; do
+ if session_existing_busy "$previous"; then echo SESSION_LOCKED_LIVE_PROCESS >&2; exit 1; fi
+done
+lock=$(umask 077; mktemp -d "$legacy.session.XXXXXX") || { echo LOCAL_WORKDIR_ERROR >&2; exit 1; }
 tick=$(session_tick "$$")
-case "$tick" in ""|*[!0-9]*) rmdir "$lock"; exit 1;; esac
-printf '%s %s\n' "$$" "$tick" > "$lock/owner" || { rm -f "$lock/owner"; rmdir "$lock"; exit 1; }
+case "$tick" in ""|*[!0-9]*) rmdir "$lock"; echo LOCAL_WORKDIR_ERROR >&2; exit 1;; esac
+printf '%s %s\n' "$$" "$tick" > "$lock/owner" || { rm -f "$lock/owner"; rmdir "$lock"; echo LOCAL_WORKDIR_ERROR >&2; exit 1; }
 echo "RELEASE_EVENT LOCAL_GUARD_ACQUIRED pid=$$" >&2
 job=; capture=; clean=0; opened=0; confirmed=0; closing=0; baseline=0
 # Determine a still-owned target instance from this session's lifecycle events.
@@ -281,7 +257,7 @@ cleanup(){
  # This directory was created exclusively by this invocation. Never
  # remove an existing/foreign lock on entry. Release our local lock only
  # after our own socket process has exited, even for failed handshakes.
- if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then rmdir "$lock" || echo LOCAL_LOCK_REMOVE_FAILED >&2; fi
+ if [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; then rmdir "$lock" || echo 'RELEASE_EVENT WORKDIR_CLEANUP_FAILED' >&2; fi
  # Release our guard explicitly after local teardown, not just on shell exit.
  if [ "$can_recover" = 1 ]; then
   session_flock -u || echo "RELEASE_EVENT GUARD_UNLOCK_FAILED" >&2

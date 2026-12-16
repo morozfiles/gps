@@ -4,10 +4,13 @@ final class ResumePolicy {
  static final int MAX_FAILURES=4;
  static final long WAKE_SETTLE_MS=8000,COOLDOWN_MS=5000,UNVERIFIED_RELEASE_COOLDOWN_MS=60000,CLEANUP_WAKE_MS=25000;
  static boolean hardBlock(boolean localExit,String release,String reason){return !localExit||"TARGET_RELEASE_UNVERIFIED".equals(release)||reason.contains("SESSION_LOCKED")||reason.contains("DIFFERENT_BLINK");}
- // A missing remote acknowledgement is not a verified local process leak.
- // Permit one same-target, read-only probe per wake after a cooldown, never
- // bypass a live/unknown local bridge, a foreign lock or a firmware mismatch.
- static boolean mayProbe(boolean localExit,String release,String reason,boolean used){return !used&&localExit&&"TARGET_RELEASE_UNVERIFIED".equals(release)&&reason.contains("Нет ответа STAG")&&!reason.contains("SESSION_LOCKED")&&!reason.contains("DIFFERENT_BLINK")&&!reason.contains("LOCAL_LOCK_REMOVE_FAILED");}
+ // A lost remote acknowledgement (e.g. ignition switched off) does
+ // not prohibit future same-target attempts once the local bridge exited.
+ // Repeat after a cooldown, without touching the shared Bluetooth service.
+ static boolean mayProbe(boolean localExit,String release,String reason,boolean used){
+  return localExit&&"TARGET_RELEASE_UNVERIFIED".equals(release)
+    &&!reason.contains("SESSION_LOCKED")&&!reason.contains("DIFFERENT_BLINK");
+ }
  // SESSION_LOCKED is an admission refusal before opening the socket.
  // Rechecking the existing exclusive guard is safe only after the local
  // attempted bridge has exited and no unverified target release exists.
