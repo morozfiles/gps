@@ -278,8 +278,8 @@ public final class MainActivity extends Activity {
      if(share){
       Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain")
        .putExtra(Intent.EXTRA_STREAM,saved.uri)
-       .setClipData(ClipData.newUri(getContentResolver(),saved.name,saved.uri))
        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      send.setClipData(ClipData.newUri(getContentResolver(),saved.name,saved.uri));
       try{startActivity(Intent.createChooser(send,"Отправить журнал STAG"));}
       catch(ActivityNotFoundException e){toast("Файл сохранён в Download; отправь его вручную");}
      }
