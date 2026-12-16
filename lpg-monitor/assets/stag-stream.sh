@@ -119,14 +119,14 @@ session_recover(){
 if command -v flock >/dev/null 2>&1; then
  (umask 077; : >> "$lock.guard") || exit 1
  exec 9>>"$lock.guard" || exit 1
- flock -n 9 || { echo SESSION_LOCKED >&2; exit 1; }
+ flock -n 9 || { echo "SESSION_LOCKED: активен файловый замок" >&2; exit 1; }
  can_recover=1
 else
  can_recover=0
 fi
 if ! (umask 077; mkdir "$lock") 2>/dev/null; then
  [ "$can_recover" = 1 ] && session_recover &&
-  (umask 077; mkdir "$lock") || { echo SESSION_LOCKED >&2; exit 1; }
+  (umask 077; mkdir "$lock") || { if [ "$can_recover" = 0 ]; then echo "SESSION_LOCKED: flock недоступен" >&2; else echo "SESSION_LOCKED: владелец не освобождён" >&2; fi; exit 1; }
 fi
 tick=$(session_tick "$$")
 case "$tick" in ""|*[!0-9]*) rmdir "$lock"; exit 1;; esac

@@ -13,6 +13,8 @@ public final class StagMonitorService extends Service {
  static final String STOP="STOP_STAG",CHANNEL="lpg_stag",JOURNAL="last-stag.txt";
  private volatile boolean stop,ready,broken,paused;
  private boolean restartRequested;
+ private long retryDeadline;
+ private int connectionAttempt;
  private volatile long wakeGeneration,sessionGeneration;
  private volatile boolean sessionRunning;
  private PowerManager.WakeLock cleanupWake;
@@ -145,12 +147,13 @@ public final class StagMonitorService extends Service {
  @Override public void onCreate(){super.onCreate();prefs=getSharedPreferences("lpg",0);getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Фоновое чтение STAG",NotificationManager.IMPORTANCE_LOW));}
  @Override public int onStartCommand(Intent intent,int flags,int id){
   if(intent!=null&&STOP.equals(intent.getAction())){
-   prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).putLong("stag_at",0).putString("stag_state","Отключение STAG • проверка Bluetooth").commit();restartRequested=false;stop=true;
+   prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false) .putLong("stag_retry_at",0).putLong("stag_at",0).putString("stag_state","Отключение STAG • проверка Bluetooth").commit();restartRequested=false;stop=true;
    stopService(new Intent(this,ObdMonitorService.class));if(!active)stopSelf();return START_NOT_STICKY;
   }
   if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
   if(active){if(stop)restartRequested=true;return START_STICKY;}
   restartRequested=false;
+  retryDeadline=0;connectionAttempt=0;bootReadyAt=0;
   restoreTotals();
   trayFuel=OverlayText.selectedFuel(prefs.getInt("bar_selected_fuel",10),0,false,Double.NaN);
   KloPrices.refresh(prefs);
@@ -201,7 +204,7 @@ public final class StagMonitorService extends Service {
   FuelModel.Total t=model.total;
   if(!fresh){bar.breakContinuity();petrolBar.breakContinuity();journey.gap();totals.gap();}
   bar.expire(System.currentTimeMillis());petrolBar.expire(System.currentTimeMillis());
-  SharedPreferences.Editor e=prefs.edit().putInt("gc_model",1).putString("stag_state",state).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
+  SharedPreferences.Editor e=prefs.edit().putInt("gc_model",1).putString("stag_state",state).putLong("stag_retry_at",retryDeadline).putLong("stag_at",fresh?lastFrame:0).putLong("stag_rate",Double.doubleToLongBits(fresh?rate:Double.NaN)).putInt("stag_frames",t.frames)
    .putLong("stag_exposure",Double.doubleToLongBits(t.exposure)).putLong("stag_seconds",Double.doubleToLongBits(t.seconds)).putLong("stag_gaps",Double.doubleToLongBits(t.gapSeconds)).putLong("stag_gas_seconds",Double.doubleToLongBits(t.gasSeconds))
    .putLong("trip_exposure",Double.doubleToLongBits(trip.exposure)).putLong("trip_metres",Double.doubleToLongBits(trip.metres)).putLong("trip_seconds",Double.doubleToLongBits(trip.seconds)).putLong("trip_uncovered",Double.doubleToLongBits(trip.uncovered)).putString("stag_latest",latest)
    .putInt("bar_calc_version",BarAverage.VERSION).putLong("bar_period_start",bar.start).putLong("bar_block_count",bar.count).putLong("bar_volume",Double.doubleToLongBits(bar.litres)).putLong("bar_distance",Double.doubleToLongBits(bar.metres)).putLong("bar_partial_volume",Double.doubleToLongBits(bar.partLitres)).putLong("bar_partial_distance",Double.doubleToLongBits(bar.partMetres)).putLong("bar_partial_ms",Double.doubleToLongBits(bar.partMs)).putLong("bar_idle_at",fresh&&bar.hourly(lastFrame)?lastFrame:0);
@@ -221,6 +224,15 @@ public final class StagMonitorService extends Service {
   long now=SystemClock.elapsedRealtime();if(trayChanged||!fresh||now-lastDurableWrite>=2000){if(e.commit())lastDurableWrite=now;}else e.apply();
   }
  }
+ private void retryStatus(String reason,long deadline){
+  retryDeadline=deadline;
+  publish(reason,false);
+ }
+ private void logAttempt(){
+  try(FileOutputStream log=openFileOutput(JOURNAL,MODE_APPEND)){
+   log.write(("\nSTAG_CONNECT_ATTEMPT="+connectionAttempt+" elapsed_ms="+SystemClock.elapsedRealtime()+"\n").getBytes(StandardCharsets.UTF_8));
+  }catch(IOException ignored){}
+ }
  private void supervise(){
   int failures=0;long seenWake=wakeGeneration,clock=sleepClock(),retryAt=0;boolean blocked=false,wasAsleep=paused,probeUsed=false;
   try{
@@ -228,11 +240,11 @@ public final class StagMonitorService extends Service {
     boolean awake=interactive();
     long currentClock=sleepClock(),generation=wakeGeneration;
     if(generation!=seenWake||ResumePolicy.slept(clock,currentClock)||(wasAsleep&&awake)){
-     failures=0;blocked=false;probeUsed=false;retryAt=0;seenWake=generation;model.discontinuity();trip.discontinuity();
-     if(awake){if(wasAsleep||ResumePolicy.slept(clock,currentClock))finishJourneyOnSleep();bootReadyAt=SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS;publish("Пробуждение • ожидаем готовность Bluetooth",false);}
+     failures=0;blocked=false;probeUsed=false;retryAt=0;retryDeadline=0;seenWake=generation;model.discontinuity();trip.discontinuity();
+     if(awake){if(wasAsleep||ResumePolicy.slept(clock,currentClock))finishJourneyOnSleep();bootReadyAt=SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS;retryStatus("Пробуждение • ожидаем готовность Bluetooth",bootReadyAt);}
     }
     clock=currentClock;wasAsleep=!awake;
-    if(!ResumePolicy.shouldRun(!stop&&prefs.getBoolean("resume_requested",false),awake)){publish("Сон магнитолы • чтение приостановлено",false);Thread.sleep(1000);continue;}
+    if(!ResumePolicy.shouldRun(!stop&&prefs.getBoolean("resume_requested",false),awake)){retryDeadline=0;publish("Сон магнитолы • чтение приостановлено",false);Thread.sleep(1000);continue;}
     if(SystemClock.elapsedRealtime()<bootReadyAt){Thread.sleep(500);continue;}
     if(blocked){Thread.sleep(1000);continue;}
     if(SystemClock.elapsedRealtime()<retryAt){Thread.sleep(500);continue;}
@@ -241,7 +253,9 @@ public final class StagMonitorService extends Service {
     long before=sleepClock(),beforeWake=wakeGeneration;
     if(stop||!prefs.getBoolean("resume_requested",false))break;
     sessionGeneration=beforeWake;sessionRunning=true;
-    publish(failures==0?"Восстановление STAG":"Повтор подключения STAG",false);
+    retryDeadline=0;connectionAttempt++;
+    publish("STAG • подключение • попытка №"+connectionAttempt,false);
+    logAttempt();
     int framesBefore=model.total.frames;
     try{runReader();}finally{sessionRunning=false;releaseCleanupWake();}
     if(stop)break;
@@ -251,21 +265,21 @@ public final class StagMonitorService extends Service {
     failures++;
     if(!interactive()||wakeGeneration!=beforeWake||ResumePolicy.slept(before,sleepClock())){wasAsleep=true;continue;}
     if(blocked&&ResumePolicy.mayRecheckLock(localExitVerified,releaseState,stopReason)){
-     // The next attempt must pass the original mkdir / identity checks.
-     // A foreign/stale lock is never removed or bypassed.
+     // Recheck the exclusive guard; never open a competing session.
      blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;
-     publish("STAG • предыдущий сеанс занят (SESSION_LOCKED) • проверка через 60 с",false);
+     retryStatus("STAG • предыдущий сеанс занят ("+ (bridgeStatus.startsWith("SESSION_LOCKED")?bridgeStatus:"SESSION_LOCKED") +") • попытка №"+connectionAttempt,retryAt);
     }else if(blocked&&ResumePolicy.mayProbe(localExitVerified,releaseState,stopReason,probeUsed)){
-     probeUsed=true;blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;
-     publish(stopReason+" • локальный канал закрыт; одна проверка Novacar через 60 с",false);
+     probeUsed=true;blocked=false;retryAt=SystemClock.elapsedRealtime()+ResumePolicy.UNVERIFIED_RELEASE_COOLDOWN_MS;
+     retryStatus(stopReason+" • отключение Novacar не подтверждено; безопасная проверка",retryAt);
     }else if(ResumePolicy.retry(failures,blocked)){
-     long until=SystemClock.elapsedRealtime()+ResumePolicy.delay(failures);
-     while(!stop&&interactive()&&wakeGeneration==beforeWake&&SystemClock.elapsedRealtime()<until)Thread.sleep(250);
+     retryAt=SystemClock.elapsedRealtime()+ResumePolicy.delay(failures);
+     retryStatus(stopReason+" • попытка №"+connectionAttempt,retryAt);
     }else if(blocked)publish(stopReason+" • автоматический повтор заблокирован до безопасного восстановления",false);
-    else {retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;publish(stopReason+" • повтор через 60 с",false);}
+    else {retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;retryStatus(stopReason+" • попытка №"+connectionAttempt,retryAt);}
    }
   }catch(InterruptedException ignored){Thread.currentThread().interrupt();}
   finally{
+   retryDeadline=0;
    publish(releaseState.equals("TARGET_DISCONNECT_OBSERVED")?"STAG остановлен • отключение Novacar отмечено в журнале":releaseState.equals("TARGET_RELEASE_UNVERIFIED")?"STAG остановлен • отключение Novacar не подтверждено":"STAG остановлен • "+(releaseState.isEmpty()?"состояние Bluetooth неизвестно":releaseState),false);
    new Handler(Looper.getMainLooper()).post(()->{
     active=false;

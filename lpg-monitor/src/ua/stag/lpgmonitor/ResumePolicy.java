@@ -2,7 +2,7 @@ package ua.stag.lpgmonitor;
 /** Bounded recovery; never turn a manually stopped session back on. */
 final class ResumePolicy {
  static final int MAX_FAILURES=4;
- static final long WAKE_SETTLE_MS=8000,COOLDOWN_MS=60000,CLEANUP_WAKE_MS=25000;
+ static final long WAKE_SETTLE_MS=8000,COOLDOWN_MS=5000,UNVERIFIED_RELEASE_COOLDOWN_MS=60000,CLEANUP_WAKE_MS=25000;
  static boolean hardBlock(boolean localExit,String release,String reason){return !localExit||"TARGET_RELEASE_UNVERIFIED".equals(release)||reason.contains("SESSION_LOCKED")||reason.contains("DIFFERENT_BLINK");}
  // A missing remote acknowledgement is not a verified local process leak.
  // Permit one same-target, read-only probe per wake after a cooldown, never
@@ -18,6 +18,7 @@ final class ResumePolicy {
  }
  static boolean shouldRun(boolean requested,boolean interactive){return requested&&interactive;}
  static boolean slept(long before,long after){return before>=0&&after-before>=1500;}
- static long delay(int failures){return Math.min(30000L,2000L*(1L<<Math.min(4,Math.max(0,failures))));}
+ static long delay(int failures){return COOLDOWN_MS;}
+ static long remainingSeconds(long deadline,long now){return deadline>now?1+(deadline-now-1)/1000:0;}
  static boolean retry(int failures,boolean blocked){return !blocked&&failures<MAX_FAILURES;}
 }

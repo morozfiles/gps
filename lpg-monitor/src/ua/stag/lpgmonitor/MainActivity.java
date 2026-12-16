@@ -200,7 +200,7 @@ public final class MainActivity extends Activity {
    startForegroundService(new Intent(this,StagMonitorService.class).putExtra("restore",true));status.setText("Подключение...");
   }catch(Exception e){toast("Не удалось запустить: "+e.getClass().getSimpleName());}
  }
- private void stopAll(){prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).commit();if(StagMonitorService.active)startService(new Intent(this,StagMonitorService.class).setAction(StagMonitorService.STOP));stopService(new Intent(this,ObdMonitorService.class));instant.setText("— л/ч");petrolInstant.setText("— л/ч");status.setText("Остановка соединений...");}
+ private void stopAll(){prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).putLong("stag_retry_at",0).commit();if(StagMonitorService.active)startService(new Intent(this,StagMonitorService.class).setAction(StagMonitorService.STOP));stopService(new Intent(this,ObdMonitorService.class));instant.setText("— л/ч");petrolInstant.setText("— л/ч");status.setText("Остановка соединений...");}
  private double num(String key,double def){return Double.longBitsToDouble(prefs.getLong(key,Double.doubleToLongBits(def)));}
  private double value(EditText e){double x=Double.parseDouble(e.getText().toString().trim().replace(',','.'));if(!Double.isFinite(x))throw new IllegalArgumentException();return x;}
  private String fmt(double x){return String.format(Locale.forLanguageTag("ru"),"%.2f",x);}
@@ -248,6 +248,11 @@ public final class MainActivity extends Activity {
    ?(fresh&&speedFresh?"Средний за текущий период":"Последний средний за текущий период")
    :"Средний: ожидаем достоверный пробег";
   String ss=prefs.getString("stag_state","STAG выключен");
+  long retryAt=prefs.getLong("stag_retry_at",0);
+  if(stag&&prefs.getBoolean("resume_requested",false)&&retryAt>0){
+   long left=ResumePolicy.remainingSeconds(retryAt,now);
+   ss+=left>0?" • повтор через "+left+" с":" • начинаю проверку…";
+  }
   if(stag&&!fresh&&prefs.getLong("stag_at",0)>0)ss+=" • данные устарели";
   String os=obd?prefs.getString("obd_state","OBD подключение"):"OBD выключен";
   status.setText(ss+"\n"+os+(speedFresh?" • "+fmt(speed)+" км/ч":"")+"\n"+meanLabel+" • газ "+fmt(periodDistance/1000)+" км / бензин "+fmt(petrolDistance/1000)+" км");
