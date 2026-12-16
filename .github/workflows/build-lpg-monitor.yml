@@ -59,6 +59,7 @@ jobs:
           bash -n lpg-monitor/assets/stag-read.sh
           bash -n lpg-monitor/assets/stag-stream.sh
           bash lpg-monitor/test/BlinkIdentityTest.sh
+          bash lpg-monitor/test/StaleSessionTest.sh
           javac -encoding UTF-8 -d lpg-out/unit lpg-monitor/src/ua/stag/lpgmonitor/{Decoder,FuelModel,ObdDistance,StagFrames,TripFuel,SpeedMux,OverlayText,ResumePolicy,ObdTransport,ElmSpeedProtocol,BarAverage,ClockPolicy,PetrolModel,TripCost,KloPriceParser,FuelTotals}.java lpg-monitor/test/*.java
           java -cp lpg-out/unit ua.stag.lpgmonitor.DecoderTest lpg-monitor/assets/sample.txt
           java -cp lpg-out/unit ua.stag.lpgmonitor.FuelModelTest lpg-monitor/assets/sample.txt

@@ -54,8 +54,8 @@ session_owner_alive(){
 session_legacy_busy(){
  # Ignore this invocation and its launching ancestors; the script text
  # is also present in their command line.
- ancestors=" $ "
- parent=$
+ ancestors=" $$ "
+ parent=$$
  while [ "$parent" -gt 1 ] 2>/dev/null; do
   parent=$(awk '/^PPid:/{print $2}' "/proc/$parent/status" 2>/dev/null)
   case "$parent" in ""|*[!0-9]*|0) break;; esac
@@ -92,7 +92,8 @@ session_recover(){
    *) return 1;;
   esac
  done
- if [ -f "$lock/owner" ]; then
+ old_pid=; old_tick=
+ if [ -s "$lock/owner" ]; then
   read -r old_pid old_tick extra < "$lock/owner" || return 1
   case "$old_pid:$old_tick" in *[!0-9:]*|:*|*:) return 1;; esac
   [ -z "$extra" ] || return 1
@@ -102,7 +103,8 @@ session_recover(){
  session_legacy_busy && return 1
  sleep 1
  session_legacy_busy && return 1
- if [ -f "$lock/owner" ]; then
+ [ -z "$old_pid" ] || [ -s "$lock/owner" ] || return 1
+ if [ -s "$lock/owner" ]; then
   read -r current_pid current_tick extra < "$lock/owner" || return 1
   [ "$current_pid:$current_tick" = "$old_pid:$old_tick" ] || return 1
   session_owner_alive "$current_pid" "$current_tick" && return 1
@@ -126,9 +128,9 @@ if ! (umask 077; mkdir "$lock") 2>/dev/null; then
  [ "$can_recover" = 1 ] && session_recover &&
   (umask 077; mkdir "$lock") || { echo SESSION_LOCKED >&2; exit 1; }
 fi
-tick=$(session_tick "$")
+tick=$(session_tick "$$")
 case "$tick" in ""|*[!0-9]*) rmdir "$lock"; exit 1;; esac
-printf '%s %s\n' "$" "$tick" > "$lock/owner" || { rm -f "$lock/owner"; rmdir "$lock"; exit 1; }
+printf '%s %s\n' "$$" "$tick" > "$lock/owner" || { rm -f "$lock/owner"; rmdir "$lock"; exit 1; }
 job=; capture=; clean=0; opened=0; confirmed=0; closing=0; baseline=0
 # Determine a still-owned target instance from this session's lifecycle events.
 # The exact blink build uses SH + ASCII digit for one SPP instance.
