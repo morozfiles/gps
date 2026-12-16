@@ -12,6 +12,7 @@ public final class StagMonitorService extends Service {
  static volatile boolean active=false;
  static final String STOP="STOP_STAG",CHANNEL="lpg_stag",JOURNAL="last-stag.txt";
  private volatile boolean stop,ready,broken,paused;
+ private boolean restartRequested;
  private volatile long wakeGeneration,sessionGeneration;
  private volatile boolean sessionRunning;
  private PowerManager.WakeLock cleanupWake;
@@ -144,11 +145,12 @@ public final class StagMonitorService extends Service {
  @Override public void onCreate(){super.onCreate();prefs=getSharedPreferences("lpg",0);getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Фоновое чтение STAG",NotificationManager.IMPORTANCE_LOW));}
  @Override public int onStartCommand(Intent intent,int flags,int id){
   if(intent!=null&&STOP.equals(intent.getAction())){
-   prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).putLong("stag_at",0).putString("stag_state","Отключение STAG • проверка Bluetooth").commit();stop=true;
+   prefs.edit().putBoolean("resume_requested",false).putBoolean("resume_speed",false).putLong("stag_at",0).putString("stag_state","Отключение STAG • проверка Bluetooth").commit();restartRequested=false;stop=true;
    stopService(new Intent(this,ObdMonitorService.class));if(!active)stopSelf();return START_NOT_STICKY;
   }
   if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
-  if(active)return START_STICKY;
+  if(active){if(stop)restartRequested=true;return START_STICKY;}
+  restartRequested=false;
   restoreTotals();
   trayFuel=OverlayText.selectedFuel(prefs.getInt("bar_selected_fuel",10),0,false,Double.NaN);
   KloPrices.refresh(prefs);
@@ -264,8 +266,15 @@ public final class StagMonitorService extends Service {
    }
   }catch(InterruptedException ignored){Thread.currentThread().interrupt();}
   finally{
-   publish(releaseState.equals("TARGET_DISCONNECT_OBSERVED")?"STAG остановлен • отключение Novacar отмечено в журнале":releaseState.equals("TARGET_RELEASE_UNVERIFIED")?"STAG остановлен • отключение Novacar не подтверждено":"STAG остановлен • "+(releaseState.isEmpty()?"состояние Bluetooth неизвестно":releaseState),false);active=false;
-   new Handler(Looper.getMainLooper()).post(()->{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();});
+   publish(releaseState.equals("TARGET_DISCONNECT_OBSERVED")?"STAG остановлен • отключение Novacar отмечено в журнале":releaseState.equals("TARGET_RELEASE_UNVERIFIED")?"STAG остановлен • отключение Novacar не подтверждено":"STAG остановлен • "+(releaseState.isEmpty()?"состояние Bluetooth неизвестно":releaseState),false);
+   new Handler(Looper.getMainLooper()).post(()->{
+    active=false;
+    if(restartRequested&&prefs.getBoolean("resume_requested",false)){
+     restartRequested=false;
+     if(receiverRegistered){unregisterReceiver(screen);receiverRegistered=false;}
+     onStartCommand(new Intent(this,StagMonitorService.class),0,0);
+    }else{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
+   });
   }
  }
  private void runReader(){

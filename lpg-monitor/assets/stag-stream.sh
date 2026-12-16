@@ -40,7 +40,95 @@ echo "RELEASE_EVENT BLINK_LISTENER_IDENTITY=$initial_blink" >&2
 boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ] || exit 1
 lock=/data/local/tmp/fyt-remote-$boot
-(umask 077; mkdir "$lock") || { echo SESSION_LOCKED >&2; exit 1; }
+# A suspend or process death may leave our old mkdir guard on disk.
+# Recover only a root-owned, known-format directory with no live owner
+# and no process using its FIFO/log. Never touch blink, USB or foreign locks.
+session_tick(){
+ awk '{print $22}' "/proc/$1/stat" 2>/dev/null
+}
+session_owner_alive(){
+ case "$1" in ""|*[!0-9]*) return 1;; esac
+ case "$2" in ""|*[!0-9]*) return 1;; esac
+ [ "$(session_tick "$1")" = "$2" ]
+}
+session_legacy_busy(){
+ # Ignore this invocation and its launching ancestors; the script text
+ # is also present in their command line.
+ ancestors=" $ "
+ parent=$
+ while [ "$parent" -gt 1 ] 2>/dev/null; do
+  parent=$(awk '/^PPid:/{print $2}' "/proc/$parent/status" 2>/dev/null)
+  case "$parent" in ""|*[!0-9]*|0) break;; esac
+  ancestors="$ancestors$parent "
+ done
+ for proc in /proc/[0-9]*; do
+  pid=${proc##*/}
+  case "$ancestors" in *" $pid "*) continue;; esac
+  comm=$(cat "$proc/comm" 2>/dev/null) || continue
+  case "$comm" in
+   sh|ash|bash|mksh|su|nc|netcat|logcat|toybox|busybox|magisk*)
+    # Legacy bridge shell (before it has opened any files).
+    cmd=$(tr '\000' ' ' < "$proc/cmdline" 2>/dev/null)
+    case "$cmd" in
+     *fyt-remote-*SESSION_LOCKED*|*fyt-remote-*TEST_ALREADY_RUNNING_OR_PREVIOUS_FAILED*) return 0;;
+    esac
+    # A surviving nc/logcat or shell can still hold the local channel.
+    if ls -l "$proc/fd" 2>/dev/null | grep -F "$lock/" >/dev/null; then return 0; fi
+    ;;
+  esac
+ done
+ return 1
+}
+session_recover(){
+ [ -d "$lock" ] && [ ! -L "$lock" ] || return 1
+ [ "$(stat -c '%u:%a' "$lock" 2>/dev/null)" = "0:700" ] || return 1
+ # Never recover an unknown diagnostic lock or follow a symlink.
+ for entry in "$lock"/* "$lock"/.[!.]* "$lock"/..?*; do
+  [ -e "$entry" ] || [ -L "$entry" ] || continue
+  [ ! -L "$entry" ] || return 1
+  case "${entry##*/}" in
+   owner|log) [ -f "$entry" ] || return 1;;
+   input) [ -p "$entry" ] || return 1;;
+   *) return 1;;
+  esac
+ done
+ if [ -f "$lock/owner" ]; then
+  read -r old_pid old_tick extra < "$lock/owner" || return 1
+  case "$old_pid:$old_tick" in *[!0-9:]*|:*|*:) return 1;; esac
+  [ -z "$extra" ] || return 1
+  session_owner_alive "$old_pid" "$old_tick" && return 1
+ fi
+ # Check twice so a just-started legacy bridge is not mistaken for residue.
+ session_legacy_busy && return 1
+ sleep 1
+ session_legacy_busy && return 1
+ if [ -f "$lock/owner" ]; then
+  read -r current_pid current_tick extra < "$lock/owner" || return 1
+  [ "$current_pid:$current_tick" = "$old_pid:$old_tick" ] || return 1
+  session_owner_alive "$current_pid" "$current_tick" && return 1
+ fi
+ rm -f "$lock/input" "$lock/log" "$lock/owner" || return 1
+ rmdir "$lock" || return 1
+ echo "RELEASE_EVENT STALE_LOCAL_LOCK_RECOVERED" >&2
+}
+# Keep the old exclusive guard for compatibility; flock, where available,
+# additionally serializes recovery and is released by the kernel on exit.
+# Do not auto-recover without the kernel guard.
+if command -v flock >/dev/null 2>&1; then
+ (umask 077; : >> "$lock.guard") || exit 1
+ exec 9>>"$lock.guard" || exit 1
+ flock -n 9 || { echo SESSION_LOCKED >&2; exit 1; }
+ can_recover=1
+else
+ can_recover=0
+fi
+if ! (umask 077; mkdir "$lock") 2>/dev/null; then
+ [ "$can_recover" = 1 ] && session_recover &&
+  (umask 077; mkdir "$lock") || { echo SESSION_LOCKED >&2; exit 1; }
+fi
+tick=$(session_tick "$")
+case "$tick" in ""|*[!0-9]*) rmdir "$lock"; exit 1;; esac
+printf '%s %s\n' "$" "$tick" > "$lock/owner" || { rm -f "$lock/owner"; rmdir "$lock"; exit 1; }
 job=; capture=; clean=0; opened=0; confirmed=0; closing=0; baseline=0
 # Determine a still-owned target instance from this session's lifecycle events.
 # The exact blink build uses SH + ASCII digit for one SPP instance.
@@ -130,7 +218,7 @@ cleanup(){
   done
  fi
  [ -z "$capture" ] || { kill "$capture" 2>/dev/null; wait "$capture" 2>/dev/null; }
- rm -f "$lock/input" "$lock/log"
+ rm -f "$lock/input" "$lock/log" "$lock/owner"
  # This directory was created exclusively by this invocation. Never
  # remove an existing/foreign lock on entry. Release our local lock only
  # after our own socket process has exited, even for failed handshakes.
@@ -143,11 +231,11 @@ trap cleanup EXIT
 trap 'exit 2' HUP INT TERM
 mkfifo "$lock/input" || exit 1
 : > "$lock/log"
-logcat -v threadtime -T 1 -e 'spp_socket_on_data.*(connect succeed|spp Connected)|on_spp_connected|on_spp_disconnected|ON_BLINK_SPP_DISCONNECT|Disconnecting SPP|SPP_DISCONNECT_IND' -s blink </dev/null > "$lock/log" 2>/dev/null & capture=$!
+logcat -v threadtime -T 1 -e 'spp_socket_on_data.*(connect succeed|spp Connected)|on_spp_connected|on_spp_disconnected|ON_BLINK_SPP_DISCONNECT|Disconnecting SPP|SPP_DISCONNECT_IND' -s blink </dev/null > "$lock/log" 2>/dev/null 9>&- & capture=$!
 sleep 0.5
 baseline=$(wc -l < "$lock/log")
-nc -U "$sock" < "$lock/input" 2>/dev/null & job=$!
-exec 4>"$lock/input"
+nc -U "$sock" < "$lock/input" 2>/dev/null 9>&- & job=$!
+exec 4<>"$lock/input"
 opened=1
 printf %s "$mac" >&4 || exit 1
 confirmed=0
