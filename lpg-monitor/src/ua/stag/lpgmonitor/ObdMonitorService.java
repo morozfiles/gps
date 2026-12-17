@@ -25,6 +25,9 @@ public final class ObdMonitorService extends Service {
  private static final Uri URI=Uri.parse("content://ua.obdgps.nav.fyt7870.lpg/obd");
  private static final String CHANNEL="lpg_obd",NAV_PACKAGE="ua.obdgps.nav.fyt7870";
  public static volatile boolean active;
+ static volatile boolean diagnosticLease,diagnosticReleased;
+ static synchronized boolean reserveDiagnostic(){if(diagnosticLease)return false;diagnosticReleased=false;diagnosticLease=true;return true;}
+ static synchronized void releaseDiagnostic(){diagnosticLease=false;diagnosticReleased=false;}
  private volatile int navState=SpeedMux.UNKNOWN;
  private volatile long navChecked;private volatile boolean navCheckRunning;
  private volatile java.lang.Process navProbe;
@@ -84,6 +87,7 @@ public final class ObdMonitorService extends Service {
  private void closeDirect(){if(direct!=null){direct.close();direct=null;gate.attempted(SystemClock.elapsedRealtime());}}
  private final Runnable poll=new Runnable(){public void run(){
   if(!running)return;
+  if(diagnosticLease){closeDirect();diagnosticReleased=true;}
   long now=SystemClock.elapsedRealtime();
   long clock=now-SystemClock.uptimeMillis();
   if(!interactive()){
@@ -124,7 +128,8 @@ public final class ObdMonitorService extends Service {
    closeDirect();state=nav==SpeedMux.ACTIVE?"Навигатор работает • Vgate освобождён, ожидаем скорость":"Проверяем состояние навигатора • OBD не перехватываем";
   }else if(!fallbackReady){
    closeDirect();state="GPS/навигатор: проверяю потерю скорости • Vgate свободен ("+((gate.remaining(now)+999)/1000)+" с)";
-  }else if(directAddress!=null&&!directAddress.isEmpty()){
+  }else if(diagnosticLease){closeDirect();diagnosticReleased=true;state="Vgate • диагностика бензина";}
+  else if(directAddress!=null&&!directAddress.isEmpty()){
    state=lastDirectState;
    if(direct!=null&&direct.isClosed()){state=lastDirectState=direct.state();direct=null;gate.attempted(now);}
    if(direct==null&&gate.canAttempt(now)){gate.attempted(now);direct=new DirectObd(ObdMonitorService.this,worker);direct.start(directAddress,directTransport);}

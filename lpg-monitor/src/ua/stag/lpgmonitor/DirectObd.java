@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 @SuppressWarnings("MissingPermission")
 final class DirectObd {
  private static final UUID SERVICE=UUID.fromString("000018f0-0000-1000-8000-00805f9b34fb"), TX=UUID.fromString("00002af1-0000-1000-8000-00805f9b34fb"), RX=UUID.fromString("00002af0-0000-1000-8000-00805f9b34fb"), CCC=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+ private FuelDiagnosticPlan diagnostic;
  private ElmSpeedProtocol protocol;private String protocolKey;private long lastSent;
  private final Context ctx;private final Handler h;private BluetoothGatt gatt;private BluetoothGattCharacteristic tx,rx;
  private BluetoothSocket spp;private OutputStream sppOut;private ExecutorService sppWriter;private Thread sppReader;private String transport=ObdTransport.BLE;
@@ -20,6 +21,7 @@ final class DirectObd {
  String epoch(){return epoch;} double metres(){return metres;} long gaps(){return gaps;}
  double speed(){return !closed&&stamp>0&&SystemClock.elapsedRealtime()-stamp<=3500?speed:Double.NaN;}
  String state(){return state;}
+ boolean startDiagnostic(String mac,String selectedTransport,FuelDiagnosticPlan plan){diagnostic=plan;return start(mac,selectedTransport);}
  boolean start(String mac,String selectedTransport){
   try{
    protocolKey="elm_working_"+ObdTransport.key(mac,selectedTransport);
@@ -32,7 +34,7 @@ final class DirectObd {
    if(ObdTransport.SPP.equals(transport))return startClassic(d);
    closed=false;state="Подключение Vgate BLE";gatt=d.connectGatt(ctx,false,callback,BluetoothDevice.TRANSPORT_LE);
    if(gatt==null)return fail("Не удалось открыть GATT");
-   h.postDelayed(()->{if(!closed&&!receivedSpeed)fail("Тайм-аут поиска скорости: "+protocol.detail);},180000);
+   h.postDelayed(()->{if(!closed&&diagnostic==null&&!receivedSpeed)fail("Тайм-аут поиска скорости: "+protocol.detail);},180000);
    return true;
   }catch(Exception e){return fail("OBD: "+e.getClass().getSimpleName());}
  }
@@ -52,7 +54,7 @@ final class DirectObd {
    finally{try{socket.close();}catch(IOException ignored){}h.post(()->{if(!closed&&spp==socket)fail("Vgate Classic отключён");});}
   },"LPG-SPP-read");sppReader.start();
   h.postDelayed(()->{if(!closed&&spp==socket&&sppOut==null)fail("Тайм-аут подключения SPP");},18000);
-  h.postDelayed(()->{if(!closed&&spp==socket&&!receivedSpeed)fail("Тайм-аут поиска скорости: "+protocol.detail);},180000);
+  h.postDelayed(()->{if(!closed&&spp==socket&&diagnostic==null&&!receivedSpeed)fail("Тайм-аут поиска скорости: "+protocol.detail);},180000);
   return true;
  }
  private boolean fail(String reason){close();state=reason;return false;}
@@ -69,7 +71,7 @@ final class DirectObd {
  private static boolean canNotify(BluetoothGattCharacteristic c){return c!=null&&(c.getProperties()&(BluetoothGattCharacteristic.PROPERTY_NOTIFY|BluetoothGattCharacteristic.PROPERTY_INDICATE))!=0;}
  private void sendNext(){
   if(closed||pending!=null)return;
-  try{String cmd=protocol.command();if(cmd==null){fail(protocol.detail);return;}pending=cmd;lastSent=SystemClock.elapsedRealtime();state="Vgate "+transport+" • "+protocol.label()+" • "+cmd;final long id=++requestId;buffer.setLength(0);byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
+  try{String cmd=diagnostic==null?protocol.command():diagnostic.command();if(cmd==null){if(diagnostic!=null){close();state="Диагностика завершена";}else fail(protocol.detail);return;}pending=cmd;lastSent=SystemClock.elapsedRealtime();state="Vgate "+transport+" • "+(diagnostic==null?protocol.label():diagnostic.stage())+" • "+cmd;final long id=++requestId;buffer.setLength(0);byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
    if(ObdTransport.SPP.equals(transport)){
     final OutputStream out=sppOut;final BluetoothSocket socket=spp;
     if(out==null||socket==null||sppWriter==null){fail("SPP не готов");return;}
@@ -90,6 +92,17 @@ final class DirectObd {
  private void processReply(String reply){
   if(closed||pending==null)return;
   String cmd=pending;pending=null;buffer.setLength(0);
+  if(diagnostic!=null){
+   android.content.SharedPreferences p=ctx.getSharedPreferences("lpg",0);
+   long now=SystemClock.elapsedRealtime(),at=p.getLong("stag_at",0);
+   String stag=at>0&&now-at>=0&&now-at<=3000?
+    "STAG age="+(now-at)+"ms "+p.getString("stag_latest","").replace('\n',';')+
+    " petrol_lph="+Double.longBitsToDouble(p.getLong("petrol_live_lph",Double.doubleToLongBits(Double.NaN))):
+    "STAG no fresh sample";
+   diagnostic.accept(cmd,reply,now,stag);
+   if("TIMEOUT".equals(reply)){fail("Нет приглашения ELM; диагностика прервана");return;}
+   h.postDelayed(this::sendNext,150);return;
+  }
   double v=protocol.accept(cmd,reply);
   state="Vgate "+transport+" • "+protocol.detail;
   ctx.getSharedPreferences("lpg",0).edit().putString("elm_detail",state).apply();

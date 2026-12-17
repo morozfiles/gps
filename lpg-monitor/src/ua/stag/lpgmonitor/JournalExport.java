@@ -15,8 +15,11 @@ final class JournalExport {
   Saved(Uri uri,String name){this.uri=uri;this.name=name;}
  }
  static Saved save(Context context,String journal)throws IOException{
+  return save(context,journal,"STAG-telemetry");
+ }
+ static Saved save(Context context,String journal,String prefix)throws IOException{
   ContentResolver resolver=context.getContentResolver();
-  String name="STAG-telemetry-"+new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.ROOT).format(new Date())+".txt";
+  String name=prefix+"-"+new SimpleDateFormat("yyyyMMdd-HHmmss-SSS",Locale.ROOT).format(new Date())+".txt";
   ContentValues values=new ContentValues();
   values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
   values.put(MediaStore.MediaColumns.MIME_TYPE,"text/plain");

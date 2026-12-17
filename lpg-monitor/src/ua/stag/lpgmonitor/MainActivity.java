@@ -16,6 +16,7 @@ public final class MainActivity extends Activity {
  private EditText km,litres;
  private Button connect,stop;
  private boolean visible;
+ private FuelDiagnostic fuelDiagnostic;
  private ObdPicker obdPicker;
  private boolean pickerForStart;
  private TextView gatewayLabel,clockStatus;
@@ -31,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.50",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.51",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -91,6 +92,7 @@ public final class MainActivity extends Activity {
   telemetry=label(details,"Нет телеметрии",17);
   button(details,"Сохранить журнал STAG в Download (TXT)").setOnClickListener(v->exportJournal(false));
   button(details,"Поделиться журналом STAG (TXT)").setOnClickListener(v->exportJournal(true));
+  button(details,"Диагностика расхода бензина (OBD + MUT)").setOnClickListener(v->startFuelDiagnostic());
   label(details,"Калибровка по заправке",22).setTextColor(GREEN);
   label(details,"Заправь газ до полного, сбрось средний расход синей кнопкой. При следующей заправке до полного введи пробег только на газу и количество заправленных литров. Желательно проехать не менее 100 км. Не сбрасывай счётчики перед калибровкой.",15);
   km=number(details,"Пробег на газу, км");
@@ -100,7 +102,7 @@ public final class MainActivity extends Activity {
   refresh();
  }
  @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);KloPrices.refresh(prefs);restoreRequested();}
- @Override protected void onStop(){visible=false;ui.removeCallbacks(refreshTask);if(obdPicker!=null){obdPicker.close();obdPicker=null;}super.onStop();}
+ @Override protected void onStop(){if(fuelDiagnostic!=null)fuelDiagnostic.cancel();visible=false;ui.removeCallbacks(refreshTask);if(obdPicker!=null){obdPicker.close();obdPicker=null;}super.onStop();}
  private void openGateway(boolean start){
   if(ObdMonitorService.active||StagMonitorService.active){toast("Сначала отключите всё");return;}
   pickerForStart=start;
@@ -267,6 +269,40 @@ public final class MainActivity extends Activity {
   calStatus.setText("Учтено газа после сброса: "+fmt(FuelTotals.gasLitres(num("fuel_total_gas",0),c))+" л"
    +"\nКоэффициент к штатному: ×"+String.format(Locale.ROOT,"%.3f",c/FuelModel.DEFAULT_COEFFICIENT)+last);
   if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}
+ }
+ private void startFuelDiagnostic(){
+  if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
+  String mac=prefs.getString("direct_mac","");
+  if(mac.isEmpty()){toast("Сначала выбери Vgate в настройках");return;}
+  if(checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
+   requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT},53);
+   toast("Разреши Bluetooth и повтори диагностику");return;
+  }
+  new AlertDialog.Builder(this).setTitle("Диагностика бензина")
+   .setMessage("На стоянке, селектор P/N, ручник. Закрой навигатор полностью и другие OBD-программы. Двигатель прогрет, переключён на бензин; STAG оставь подключённым. Проверка OBD-II и MUT-II только читает данные. Расход и коэффициенты не изменяются. Результат сохраняется в Download автоматически.")
+   .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,w)->{
+    if(!ObdMonitorService.reserveDiagnostic()){toast("Vgate уже зарезервирован диагностикой");return;}
+    ProgressDialog progress=new ProgressDialog(this);progress.setTitle("OBD-II + Mitsubishi MUT");
+    progress.setMessage("Подготовка Vgate");progress.setIndeterminate(true);
+    progress.setCancelable(false);
+    progress.setButton(DialogInterface.BUTTON_NEGATIVE,"Остановить",(x,y)->{if(fuelDiagnostic!=null)fuelDiagnostic.cancel();});
+    fuelDiagnostic=new FuelDiagnostic(this,mac,prefs.getString("direct_transport","BLE"),
+      state->runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&progress.isShowing())progress.setMessage(state);}),
+      (saved,error)->runOnUiThread(()->{
+       fuelDiagnostic=null;if(progress.isShowing())progress.dismiss();
+       if(isFinishing()||isDestroyed())return;
+       if(saved==null){toast(error);return;}
+       new AlertDialog.Builder(this).setTitle("Журнал диагностики")
+        .setMessage((error.isEmpty()?"Проверка завершена":error)+"\nDownload/"+saved.name)
+        .setNegativeButton("Закрыть",null).setPositiveButton("Поделиться",(x,y)->{
+         Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM,saved.uri)
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+         send.setClipData(ClipData.newUri(getContentResolver(),saved.name,saved.uri));
+         try{startActivity(Intent.createChooser(send,"Отправить диагностику"));}catch(Exception ex){toast("Файл в Download");}
+        }).show();
+      }));
+    progress.show();fuelDiagnostic.start();
+   }).show();
  }
  private boolean exportingJournal;
  private void exportJournal(boolean share){
