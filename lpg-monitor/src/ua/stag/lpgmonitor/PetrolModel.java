@@ -1,7 +1,11 @@
 package ua.stag.lpgmonitor;
 
 /** Provisional MPI estimate, not an ECU fuel-volume measurement.
- * Reference assumptions: 230 cc/min at 3 bar, one injection per 720 degrees,
+ * MD319791/CDH210 catalog rating: 230 cc/min at 300 kPa.
+ * Space Star MPI workshop manual 13B-68: 324-343 kPa vacuum-reference
+ * disconnected. Nominal differential estimated at midpoint 333.5 kPa.
+ * Keep historical reference litres at 300 kPa; apply profile once on read.
+ * One injection per 720 degrees,
  * raw pulse scale 0.005 ms/tick (not yet independently verified), dead time
  * 0.8 ms. User calibration scales both instantaneous and accumulated values.
  * Unknown warm-up modes can be inferred only from consistent petrol-only
@@ -9,7 +13,12 @@ package ua.stag.lpgmonitor;
  */
 final class PetrolModel {
  static final double FLOW_CC_MIN=230.0,PULSE_MS=0.005,DEAD_MS=0.8;
+ static final double RATED_KPA=300.0,NOMINAL_KPA=333.5;
+ static final double PROFILE_FACTOR=Math.sqrt(NOMINAL_KPA/RATED_KPA);
  static double multiplier(double k){return Double.isFinite(k)&&k>=0.1&&k<=10?k:1.0;}
+ // Preserve a previously explicit non-unity manual calibration. A missing
+ // or original unity setting uses the MD319791 nominal pressure profile.
+ static double configuredMultiplier(double saved){return Double.isFinite(saved)&&saved>=0.1&&saved<=10&&saved!=1.0?saved:PROFILE_FACTOR;}
  // Preserve the known modes. In particular, petrol pulse commands can
  // remain present during LPG operation, so they alone do not prove petrol use.
  static int effectiveMode(Decoder.Sample s){

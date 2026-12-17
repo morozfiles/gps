@@ -97,7 +97,7 @@ public final class FuelBarService extends AccessibilityService {
    fresh=prefs.getBoolean("resume_requested",false)&&StagMonitorService.active&&OverlayText.fresh(now,prefs.getLong("stag_at",0),3000);
    double c=FuelModel.effectiveCoefficient(number("gc_coef",0));
    mean=StagMonitorService.savedAverage(prefs,c);
-   petrolMean=StagMonitorService.savedPetrolAverage(prefs,PetrolModel.multiplier(number("petrol_factor",1)));
+   petrolMean=StagMonitorService.savedPetrolAverage(prefs,PetrolModel.configuredMultiplier(number("petrol_factor",1)));
    idle=fresh&&OverlayText.fresh(now,prefs.getLong("bar_idle_at",0),3000);
    lph=fresh?FuelModel.lph(c,number("gas_display_rate",Double.NaN)):Double.NaN;
    lastMode=prefs.getInt("last_fuel_mode",0);

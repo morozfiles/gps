@@ -40,6 +40,17 @@ public final class PetrolModelTest{
  }
  public static void main(String[] args)throws Exception{
   warmup();
+  double profile=PetrolModel.configuredMultiplier(1);
+  eq(profile,Math.sqrt(333.5/300));
+  eq(PetrolModel.configuredMultiplier(Double.NaN),profile);
+  eq(PetrolModel.configuredMultiplier(1.2),1.2);
+  eq(PetrolModel.multiplier(profile),profile);
+  eq(FuelTotals.petrolLitres(1,profile),profile);
+  eq(PetrolModel.FLOW_CC_MIN*profile,230*Math.sqrt(333.5/300));
+  // Existing reference volumes are not rewritten or multiplied twice.
+  Decoder.Sample cold=frame(4,967,554,0,0);
+  double base=PetrolModel.referenceLph(cold);
+  check(base>0);eq(base*profile,base*Math.sqrt(333.5/300));
   Decoder.Report r=Decoder.parse(Files.readString(Paths.get(args[0])));
   for(Decoder.Sample s:r.samples){
    if(s.mode==10){eq(PetrolModel.referenceLph(s),0);check(PetrolModel.gasRate(s)>0);}

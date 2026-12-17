@@ -345,7 +345,7 @@ public final class StagMonitorService extends Service {
       trayFuel=OverlayText.selectedFuel(trayFuel,OverlayText.indicatorMode(fuelMode,true,s.rpm),obd,speed);
       totals.accept(lastFrame,s.rpm,fuelMode,FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,gasRate),petrolRate);
       double coef=FuelModel.effectiveCoefficient(Double.longBitsToDouble(prefs.getLong("gc_coef",0)));
-      double pk=PetrolModel.multiplier(Double.longBitsToDouble(prefs.getLong("petrol_factor",Double.doubleToLongBits(1))));
+      double pk=PetrolModel.configuredMultiplier(Double.longBitsToDouble(prefs.getLong("petrol_factor",Double.doubleToLongBits(1))));
       journey.accept(lastFrame,s.rpm,fuelMode,FuelModel.lph(coef,gasRate),petrolRate*pk,KloPrices.gas(prefs),KloPrices.petrol(prefs));
      }
      KloPrices.refresh(prefs);
