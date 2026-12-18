@@ -280,7 +280,7 @@ public final class MainActivity extends Activity {
    toast("Разреши Bluetooth и повтори диагностику");return;
   }
   new AlertDialog.Builder(this).setTitle("Диагностика бензина")
-   .setMessage("На стоянке, селектор P/N, ручник. Закрой навигатор полностью и другие OBD-программы. Двигатель прогрет, переключён на бензин; STAG оставь подключённым. Проверка OBD-II и MUT-II только читает данные. Расход и коэффициенты не изменяются. Результат сохраняется в Download автоматически.")
+   .setMessage("На стоянке, селектор P/N, ручник. Закрой навигатор полностью и другие OBD-программы. Двигатель прогрет, переключён на бензин; STAG оставь подключённым. Проверка OBD-II и расширенного MUT-II A0 только читает данные. Сначала оставь двигатель на холостом ходу; если проверка дойдёт до MUT-II A0, можно ненадолго плавно поднять обороты до 1500–2000 и снова отпустить педаль. Расход и коэффициенты не изменяются. Результат сохраняется в Download автоматически.")
    .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,w)->{
     if(!ObdMonitorService.reserveDiagnostic()){toast("Vgate уже зарезервирован диагностикой");return;}
     ProgressDialog progress=new ProgressDialog(this);progress.setTitle("OBD-II + Mitsubishi MUT");
