@@ -33,6 +33,56 @@ public final class FuelDiagnosticPlanTest{
    if(a0){check(!resetAfterA0);check(p.report().contains("candidate_ipw_2byte_ms=2.348"));check(p.report().contains("MUT A0 valid replies=19"));}
    else check(p.report().contains("MUT A0 valid replies=0"));
   }
-  System.out.println("PASS: OBD + Mitsubishi A0 on the existing session, real checksums, candidate IPW, raw fallback bounded");
+  testSearch(FuelDiagnosticPlan.ENGINE_OFF);
+  testSearch(FuelDiagnosticPlan.PETROL_IDLE);
+  testSearch(FuelDiagnosticPlan.PETROL_LOAD);
+  testSearchStops();
+  System.out.println("PASS: OBD + Mitsubishi A0, checksum, bounded raw fallback, factory search table/guards");
+ }
+ static String searchReply(String cmd,boolean running,boolean moving){
+  if(cmd.equals("0100"))return "4100BE3EB810";
+  if(cmd.equals("010C"))return running?"410C0BC0":"410C0000";
+  if(cmd.startsWith("AT"))return "OK";
+  if(cmd.equals("A021"))return running?"E018":"E000";
+  if(cmd.equals("A02F"))return moving?"E002":"E000";
+  if(cmd.equals("A029"))return running?"E009":"E000";
+  if(cmd.equals("A02A"))return running?"E064":"E000";
+  if(cmd.equals("A004"))return "486B00E01DB0";
+  int id=Integer.parseInt(cmd.substring(2),16);
+  return id%3==0?"E007":"NO DATA";
+ }
+ static void testSearch(String mode){
+  FuelDiagnosticPlan p=new FuelDiagnosticPlan(mode);
+  int[][] seen=new int[2][192];int steps=0;
+  while(p.command()!=null&&steps++<600){
+   String c=p.command(),stage=p.stage();
+   if(c.startsWith("A0")){
+    int id=Integer.parseInt(c.substring(2),16);
+    check(id>=1&&id<=0xBF);
+    if(stage.contains("pass=1/2"))seen[0][id]++;
+    if(stage.contains("pass=2/2"))seen[1][id]++;
+   }else check(c.startsWith("AT")||c.equals("0100")||c.equals("010C"));
+   p.accept(c,searchReply(c,!mode.equals(FuelDiagnosticPlan.ENGINE_OFF),false),steps*500,"STAG sample");
+  }
+  check(p.done()&&p.failure().isEmpty()&&steps<600);
+  for(int pass=0;pass<2;pass++)for(int id=1;id<=0xBF;id++)check(seen[pass][id]>0);
+  check(p.report().contains("SEARCH mode="+mode+"; pass=2; attempts=438;"));
+  check(p.report().contains("complete=true"));
+  check(p.report().contains("NO DATA"));
+ }
+ static void testSearchStops(){
+  for(int scenario=0;scenario<4;scenario++){
+   FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.ENGINE_OFF);int steps=0;
+   while(p.command()!=null&&steps++<600){
+    String c=p.command();
+    String reply=searchReply(c,scenario==0,scenario==1);
+    if(scenario==2&&c.equals("A021"))reply="NO DATA";
+    if(scenario==3&&c.equals("0100"))reply="NO DATA";
+    if(scenario==3&&c.equals("010C"))reply="NO DATA";
+    p.accept(c,reply,steps*500,"STAG sample");
+   }
+   check(p.done()&&!p.failure().isEmpty()&&steps<60);
+   check(p.report().contains("complete=false"));
+  }
  }
 }

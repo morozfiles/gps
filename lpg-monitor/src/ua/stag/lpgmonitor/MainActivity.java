@@ -94,6 +94,7 @@ public final class MainActivity extends Activity {
   button(details,"Поделиться журналом STAG (TXT)").setOnClickListener(v->exportJournal(true));
   label(details,"Бензин: MD319791 • 230 см³/мин при 3 бар • номинальная поправка давления +5,4% (оценка)",14);
   button(details,"Диагностика расхода бензина (OBD + MUT)").setOnClickListener(v->startFuelDiagnostic());
+  button(details,"Поиск заводского расхода (MUT-II)").setOnClickListener(v->chooseFactoryFuelSearch());
   label(details,"Калибровка по заправке",22).setTextColor(GREEN);
   label(details,"Заправь газ до полного, сбрось средний расход синей кнопкой. При следующей заправке до полного введи пробег только на газу и количество заправленных литров. Желательно проехать не менее 100 км. Не сбрасывай счётчики перед калибровкой.",15);
   km=number(details,"Пробег на газу, км");
@@ -271,7 +272,15 @@ public final class MainActivity extends Activity {
    +"\nКоэффициент к штатному: ×"+String.format(Locale.ROOT,"%.3f",c/FuelModel.DEFAULT_COEFFICIENT)+last);
   if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}
  }
- private void startFuelDiagnostic(){
+ private void chooseFactoryFuelSearch(){
+  if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
+  final String[] modes={FuelDiagnosticPlan.ENGINE_OFF,FuelDiagnosticPlan.PETROL_IDLE,FuelDiagnosticPlan.PETROL_LOAD};
+  new AlertDialog.Builder(this).setTitle("Поиск параметра расхода ЭБУ")
+   .setItems(new String[]{"1. Зажигание включено, двигатель заглушен","2. Прогретый двигатель, бензин, холостой ход","3. Бензин, холостой ход с дополнительной нагрузкой (необязательно)"},(d,i)->startFuelDiagnostic(modes[i]))
+   .setNegativeButton("Отмена",null).show();
+ }
+ private void startFuelDiagnostic(){startFuelDiagnostic(null);}
+ private void startFuelDiagnostic(String searchMode){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
   String mac=prefs.getString("direct_mac","");
   if(mac.isEmpty()){toast("Сначала выбери Vgate в настройках");return;}
@@ -279,15 +288,21 @@ public final class MainActivity extends Activity {
    requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT},53);
    toast("Разреши Bluetooth и повтори диагностику");return;
   }
-  new AlertDialog.Builder(this).setTitle("Диагностика бензина")
-   .setMessage("На стоянке, селектор P/N, ручник. Закрой навигатор полностью и другие OBD-программы. Двигатель прогрет, переключён на бензин; STAG оставь подключённым. Проверка OBD-II и расширенного MUT-II A0 только читает данные. Сначала оставь двигатель на холостом ходу; если проверка дойдёт до MUT-II A0, можно ненадолго плавно поднять обороты до 1500–2000 и снова отпустить педаль. Расход и коэффициенты не изменяются. Результат сохраняется в Download автоматически.")
+  String message;
+  if(searchMode==null)message="На стоянке, селектор P/N, ручник. Закрой навигатор полностью и другие OBD-программы. Двигатель прогрет, переключён на бензин; STAG оставь подключённым. Проверка OBD-II и расширенного MUT-II A0 только читает данные. Сначала оставь двигатель на холостом ходу; если проверка дойдёт до MUT-II A0, можно ненадолго плавно поднять обороты до 1500–2000 и снова отпустить педаль. Расход и коэффициенты не изменяются. Результат сохраняется в Download автоматически.";
+  else {
+   String mode=FuelDiagnosticPlan.ENGINE_OFF.equals(searchMode)?"Включи зажигание, НЕ запускай двигатель.":FuelDiagnosticPlan.PETROL_IDLE.equals(searchMode)?"Прогретый двигатель работает на бензине на холостом ходу. Не нажимай газ.":"Прогретый двигатель на бензине, холостой ход. Включи кондиционер (если доступен) или обогрев заднего стекла; не нажимай газ.";
+   message="На открытом воздухе, автомобиль неподвижен, селектор P, ручник. Закрой навигатор полностью и другие OBD-программы. "+mode+" Оставь STAG включённым. Не меняй режим до конца проверки (обычно несколько минут). Два прохода по 191 адресу MUT A0; только чтение. Результат сохраняется в Download, даже если остановить проверку. Расход не меняется.";
+  }
+  new AlertDialog.Builder(this).setTitle(searchMode==null?"Диагностика бензина":"Поиск заводского расхода")
+   .setMessage(message)
    .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,w)->{
     if(!ObdMonitorService.reserveDiagnostic()){toast("Vgate уже зарезервирован диагностикой");return;}
-    ProgressDialog progress=new ProgressDialog(this);progress.setTitle("OBD-II + Mitsubishi MUT");
+    ProgressDialog progress=new ProgressDialog(this);progress.setTitle(searchMode==null?"OBD-II + Mitsubishi MUT":"Поиск расхода ЭБУ — MUT");
     progress.setMessage("Подготовка Vgate");progress.setIndeterminate(true);
     progress.setCancelable(false);
     progress.setButton(DialogInterface.BUTTON_NEGATIVE,"Остановить",(x,y)->{if(fuelDiagnostic!=null)fuelDiagnostic.cancel();});
-    fuelDiagnostic=new FuelDiagnostic(this,mac,prefs.getString("direct_transport","BLE"),
+    fuelDiagnostic=new FuelDiagnostic(this,mac,prefs.getString("direct_transport","BLE"),searchMode,
       state->runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&progress.isShowing())progress.setMessage(state);}),
       (saved,error)->runOnUiThread(()->{
        fuelDiagnostic=null;if(progress.isShowing())progress.dismiss();
@@ -302,7 +317,7 @@ public final class MainActivity extends Activity {
          try{startActivity(Intent.createChooser(send,"Отправить диагностику"));}catch(Exception ex){toast("Файл в Download");}
         }).show();
       }));
-    progress.show();fuelDiagnostic.start();
+    progress.show();if(progress.getWindow()!=null)progress.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);fuelDiagnostic.start();
    }).show();
  }
  private boolean exportingJournal;

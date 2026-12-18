@@ -2,19 +2,81 @@ package ua.stag.lpgmonitor;
 import java.util.*;
 import java.util.regex.*;
 
-/** Fixed read-only requests. No writes, DTC clearing, actuator or arbitrary MUT scan. */
+/** Fuel diagnostics. Extended search uses only A0 table reads in the established ISO 9141-2 session. */
 final class FuelDiagnosticPlan {
  static final String[] OBD={"0100","0120","0140","0160","0103","0104","0105","0106","0107","010A","010B","010C","010D","010F","0110","0111","0114","0115","0122","0123","0133","0142","0144","0151","0152","0159","015E"};
  static final String[] MUT={"21","29","2A","1A","2C","38","11","12","13","14","15","16","17","0C","0D","0E","0F","2F","3C"};
  // Mitsubishi enhanced mode A0 over an already-open ISO 9141-2 session.
- // Only known read-only IDs; no range scanning.  A0 returns E0 + one data byte.
+ // Short diagnostic probes known IDs; extended search separately uses A0 table reads. A0 returns E0 + one data byte.
  static final String[] A0={"04","06","21","29","2A","14","17","1A","2C","31","3A","07","0C","0D","0E","0F","2F","3C","38"};
  private final String[] protocols={"3","4","5","0"};
  private final ArrayDeque<String> queue=new ArrayDeque<>();
  private final StringBuilder report=new StringBuilder("FUEL DIAGNOSTIC OBD-II + MUT-II\nMUT meanings/scales are ECU-dependent; raw replies retained.\n");
  private int index;private boolean mut,a0,a0Repeated,done,obdFound;private int obdResponses,mutResponses,a0Responses;private int prevIpwHigh=-1;private long prevIpwAt;
  private String stage="OBD-II ISO/KWP";
- FuelDiagnosticPlan(){setupObd();}
+ static final String ENGINE_OFF="ENGINE_OFF", PETROL_IDLE="PETROL_IDLE", PETROL_LOAD="PETROL_LOAD";
+ private final String searchMode;
+ private int searchPass,searchTotal,searchDone,searchHandshakeReplies,searchReadReplies,searchReadAttempts;
+ private boolean searchRpmConfirmed;
+ private String failure="";
+ FuelDiagnosticPlan(){this(null);}
+ FuelDiagnosticPlan(String mode){
+  searchMode=mode;
+  if(mode==null){setupObd();return;}
+  if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode))throw new IllegalArgumentException("search mode");
+  report.append("FACTORY FUEL SEARCH: ").append(mode).append("\nOnly ISO9141-2 mode A0 table reads 01..BF; no raw MUT commands, actuator tests, writes or DTC clear.\nTwo timed passes; periodic reference RPM, injection pulse and vehicle speed. Unknown byte meanings are not asserted.\n");
+  Collections.addAll(queue,ElmSpeedProtocol.SETUP);
+  Collections.addAll(queue,"ATSP3","0100","010C","ATH1","ATAL","A004","A021","A029");
+  stage="MUT SEARCH handshake "+mode;
+ }
+ String failure(){return failure;}
+ private void stopSearch(String reason){failure=reason;queue.clear();done=true;}
+ private void startSearchPass(){
+  searchPass++;searchDone=0;queue.clear();
+  // A0 is a table-read service on the verified ISO session. Never issue bare IDs,
+  // or IDs >= C0 (actuation/special routines in native MUT implementations).
+  for(int id=1;id<=0xBF;id++){
+   if((id-1)%32==0)Collections.addAll(queue,"A021","A029","A02A","A02F");
+   queue.add(String.format(Locale.ROOT,"A0%02X",id));
+  }
+  Collections.addAll(queue,"A021","A029","A02A","A02F");
+  searchTotal=queue.size();stage="MUT SEARCH "+searchMode+" pass="+searchPass+"/2";
+ }
+ private void acceptSearch(String cmd,String raw,long elapsed,String stag){
+  String decoded="";int value=-1;
+  if(cmd.startsWith("A0")){
+   value=parseA0(cmd,raw);
+   if(searchPass>0){searchReadAttempts++;searchDone++;}
+   if(value>=0){
+    a0Responses++;mutResponses++;decoded="raw_byte="+value;
+    if(searchPass==0)searchHandshakeReplies++;else searchReadReplies++;
+    if(cmd.equals("A021")){
+     searchRpmConfirmed=true;decoded+=" reference_rpm="+fmt(value*31.25);
+    }
+    if(cmd.equals("A029")){prevIpwHigh=value;prevIpwAt=elapsed;decoded+=" candidate_ipw_ms="+fmt(value*.256);}
+    if(cmd.equals("A02A")&&prevIpwHigh>=0&&elapsed-prevIpwAt>=0&&elapsed-prevIpwAt<=4000)
+     decoded+=" candidate_ipw_2byte_ms="+fmt((256*prevIpwHigh+value)/1000.0);
+    if(cmd.equals("A02F"))decoded+=" reference_speed_kmh="+(value*2);
+   }else if(cmd.equals("A029"))prevIpwHigh=-1;
+  }else{
+   decoded=decodeObd(cmd,raw);
+   if(!decoded.isEmpty()){obdResponses++;if(cmd.equals("0100")||cmd.equals("010C"))obdFound=true;}
+  }
+  report.append(elapsed).append(" ").append(stage).append(" ").append(cmd).append(" => ").append(raw.replace('\r',' ').replace('\n',' ')).append(" | ").append(decoded).append(" | ").append(stag).append('\n');
+  if("TIMEOUT".equals(raw)){stopSearch("Нет приглашения ELM; поиск прерван");return;}
+  if(cmd.equals("ATSP3")&&!raw.toUpperCase(Locale.ROOT).contains("OK")){stopSearch("Не удалось выбрать ISO 9141-2");return;}
+  if(cmd.equals("A021")){
+   if(value<0){stopSearch("Нет контрольного ответа MUT RPM; поиск прерван");return;}
+   if(ENGINE_OFF.equals(searchMode)?value!=0:value<10){stopSearch("Режим двигателя не соответствует выбранному; повтори проверку");return;}
+  }
+  if(cmd.equals("A02F")&&value!=0){stopSearch(value<0?"Нет контрольного ответа MUT скорости":"Автомобиль движется; поиск прерван");return;}
+  if(queue.isEmpty()){
+   if(searchPass==0){
+    if(!obdFound||!searchRpmConfirmed||searchHandshakeReplies<2){stopSearch("MUT A0 не подтверждён; поиск не запущен");return;}
+    startSearchPass();
+   }else if(searchPass<2)startSearchPass();else done=true;
+  }
+ }
  private void setupObd(){queue.clear();Collections.addAll(queue,ElmSpeedProtocol.SETUP);
   queue.add("ATSP"+protocols[index]);queue.add("0100");queue.add("010C");
   stage="OBD-II ATSP"+protocols[index];}
@@ -28,7 +90,7 @@ final class FuelDiagnosticPlan {
   Collections.addAll(queue,ElmSpeedProtocol.MUT);Collections.addAll(queue,MUT);
   Collections.addAll(queue,"21","29","2A","1A","2C","38","21","29","2A");stage="MUT-II raw";}
  String command(){return done?null:queue.peek();}
- String stage(){return stage;}
+ String stage(){return searchMode!=null&&searchPass>0?stage+" • "+searchDone+"/"+searchTotal:stage;}
  boolean done(){return done;}
  static String responseHex(String raw,String command,String prefix,int bytes){
   for(String line:raw.toUpperCase(Locale.ROOT).split("[\\r\\n]+")){
@@ -84,6 +146,7 @@ final class FuelDiagnosticPlan {
  void accept(String cmd,String raw,long elapsed,String stag){
   if(done||!cmd.equals(queue.peek()))return;
   queue.remove();
+  if(searchMode!=null){acceptSearch(cmd,raw,elapsed,stag);return;}
   String decoded="";
   if(a0){
    int value=parseA0(cmd,raw);
@@ -122,5 +185,5 @@ final class FuelDiagnosticPlan {
    }else setupA0();
   }
  }
- String report(){return report.toString()+"\nOBD valid replies="+obdResponses+"; MUT valid replies="+mutResponses+"; MUT A0 valid replies="+a0Responses+"; complete="+done+"\n";}
+ String report(){return report.toString()+"\nOBD valid replies="+obdResponses+"; MUT valid replies="+mutResponses+"; MUT A0 valid replies="+a0Responses+"; complete="+(done&&failure.isEmpty())+"\n"+(searchMode==null?"":"SEARCH mode="+searchMode+"; pass="+searchPass+"; attempts="+searchReadAttempts+"; valid="+searchReadReplies+"; failure="+failure+"\n");}
 }

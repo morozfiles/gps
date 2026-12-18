@@ -8,11 +8,14 @@ import java.util.concurrent.*;
 final class FuelDiagnostic {
  interface Progress {void update(String state);}
  interface Finished {void done(JournalExport.Saved saved,String error);}
- private final Context ctx;private final String mac,transport;
+ private final Context ctx;private final String mac,transport,searchMode;
  private final Progress progress;private final Finished finished;
  private volatile boolean cancelled;
  FuelDiagnostic(Context context,String mac,String transport,Progress progress,Finished finished){
-  ctx=context.getApplicationContext();this.mac=mac;this.transport=transport;this.progress=progress;this.finished=finished;
+  this(context,mac,transport,null,progress,finished);
+ }
+ FuelDiagnostic(Context context,String mac,String transport,String searchMode,Progress progress,Finished finished){
+  ctx=context.getApplicationContext();this.mac=mac;this.transport=transport;this.searchMode=searchMode;this.progress=progress;this.finished=finished;
  }
  void cancel(){cancelled=true;}
  void start(){new Thread(this::run,"LPG-fuel-diagnostic").start();}
@@ -33,7 +36,7 @@ final class FuelDiagnostic {
   }catch(Exception e){return false;}finally{if(p!=null&&p.isAlive())p.destroyForcibly();}
  }
  private void run(){
-  HandlerThread ht=null;Handler h=null;DirectObd[] direct={null};FuelDiagnosticPlan plan=new FuelDiagnosticPlan();String error="";JournalExport.Saved saved=null;
+  HandlerThread ht=null;Handler h=null;DirectObd[] direct={null};FuelDiagnosticPlan plan=new FuelDiagnosticPlan(searchMode);String error="";JournalExport.Saved saved=null;
   try{
    long until=SystemClock.elapsedRealtime()+12000;
    while(ObdMonitorService.active&&!ObdMonitorService.diagnosticReleased&&!cancelled&&SystemClock.elapsedRealtime()<until)Thread.sleep(100);
@@ -44,13 +47,13 @@ final class FuelDiagnostic {
    CountDownLatch opened=new CountDownLatch(1);
    h.post(()->{try{direct[0]=new DirectObd(ctx,new Handler(Looper.myLooper()));direct[0].startDiagnostic(mac,transport,plan);}finally{opened.countDown();}});
    if(!opened.await(5,TimeUnit.SECONDS))throw new IOException("Не удалось запустить Vgate");
-   long deadline=SystemClock.elapsedRealtime()+240000,nextCheck=0;
+   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:540000),nextCheck=0;
    while(!cancelled&&SystemClock.elapsedRealtime()<deadline){
     final String[] state={""};final boolean[] closed={false};CountDownLatch snapshot=new CountDownLatch(1);
     h.post(()->{try{state[0]=direct[0].state();closed[0]=direct[0].isClosed();}finally{snapshot.countDown();}});
     if(!snapshot.await(3,TimeUnit.SECONDS))throw new IOException("Транспорт не отвечает");
     progress.update(state[0]);
-    if(closed[0]){if(!plan.done())error=state[0];break;}
+    if(closed[0]){if(!plan.failure().isEmpty())error=plan.failure();else if(!plan.done())error=state[0];break;}
     long now=SystemClock.elapsedRealtime();
     if(now>=nextCheck){if(!navigatorInactive())throw new IOException("Навигатор запущен или его состояние неизвестно; Vgate освобождён");nextCheck=now+2500;}
     PowerManager pm=ctx.getSystemService(PowerManager.class);
@@ -58,6 +61,7 @@ final class FuelDiagnostic {
     Thread.sleep(250);
    }
    if(cancelled)error="Проверка остановлена";
+   else if(!plan.failure().isEmpty()&&error.isEmpty())error=plan.failure();
    else if(!plan.done()&&error.isEmpty())error="Истекло время диагностики";
   }catch(Exception e){error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
   finally{
@@ -67,7 +71,7 @@ final class FuelDiagnostic {
    try(FileOutputStream out=ctx.openFileOutput("fuel-diagnostic.txt",Context.MODE_PRIVATE)){
     out.write((plan.report()+"\nRESULT="+error+"\n").getBytes(StandardCharsets.UTF_8));
    }catch(Exception e){error+="; запись журнала не удалась";}
-   try{saved=JournalExport.save(ctx,"fuel-diagnostic.txt","OBD-MUT-fuel");}catch(Exception e){error+="; экспорт TXT: "+e.getMessage();}
+   try{saved=JournalExport.save(ctx,"fuel-diagnostic.txt",searchMode==null?"OBD-MUT-fuel":"OBD-MUT-search-"+searchMode);}catch(Exception e){error+="; экспорт TXT: "+e.getMessage();}
    finished.done(saved,error);
   }
  }
