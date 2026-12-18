@@ -95,6 +95,7 @@ public final class MainActivity extends Activity {
   label(details,"Бензин: MD319791 • 230 см³/мин при 3 бар • номинальная поправка давления +5,4% (оценка)",14);
   button(details,"Диагностика расхода бензина (OBD + MUT)").setOnClickListener(v->startFuelDiagnostic());
   button(details,"Поиск заводского расхода (MUT-II)").setOnClickListener(v->chooseFactoryFuelSearch());
+  button(details,"Калибровка РХХ (MUT-II)").setOnClickListener(v->showIscMenu());
   label(details,"Калибровка по заправке",22).setTextColor(GREEN);
   label(details,"Заправь газ до полного, сбрось средний расход синей кнопкой. При следующей заправке до полного введи пробег только на газу и количество заправленных литров. Желательно проехать не менее 100 км. Не сбрасывай счётчики перед калибровкой.",15);
   km=number(details,"Пробег на газу, км");
@@ -272,6 +273,27 @@ public final class MainActivity extends Activity {
    +"\nКоэффициент к штатному: ×"+String.format(Locale.ROOT,"%.3f",c/FuelModel.DEFAULT_COEFFICIENT)+last);
   if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}
  }
+ private void showIscMenu(){
+  if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
+  final String[] options={"Проверка положения • зажигание включено (30 с)","Проверка прогретого ХХ (2 мин)","Обучение ХХ после сброса (10 мин)","Проверка реакции на нагрузку (1,5 мин)","Как сбросить и обучить РХХ • инструкция"};
+  new AlertDialog.Builder(this).setTitle("Калибровка РХХ • Space Star 4G18")
+   .setItems(options,(d,i)->{
+    if(i==4){showIscGuide();return;}
+    String[] modes={IscDiagnosticPlan.KEY,IscDiagnosticPlan.IDLE,IscDiagnosticPlan.LEARN,IscDiagnosticPlan.LOAD};
+    startFuelDiagnostic(modes[i]);
+   }).setNegativeButton("Закрыть",null).show();
+ }
+ private void showIscGuide(){
+  new AlertDialog.Builder(this).setTitle("Штатная процедура РХХ")
+   .setMessage("ЭБУ MR578041 (анализ ROM 88460011): ЭБУ сам ищет опору шагового двигателя и обучает холостой ход. A016 — программное положение, A025 — цель, A022 — флаги, A008/A00A — старшие байты двух адаптаций.\n\n"
+    +"1. Сначала проверь прогретый холостой ход без нагрузки: ОЖ 80–95 °C, P, ручник, бензин. Норма оборотов 750±100. Не трогай винты дросселя без подтверждённой необходимости.\n\n"
+    +"2. Если нужен сброс после ремонта или нестабильного ХХ, руководство Space Star MPI предусматривает отключение минусовой клеммы АКБ не менее 10 секунд, только с выключенным зажиганием, заглушенным мотором и согласно правилам обслуживания автомобиля. Могут сброситься и другие адаптации/настройки; сначала сохрани необходимые данные. Приложение само сброс не выполняет.\n\n"
+    +"3. После восстановления питания включи зажигание. Можно проверить положение РХХ. Короткий поиск опоры может закончиться до соединения Vgate. Затем запусти мотор, прогрей до 80–95 °C, переключись на бензин, выключи кондиционер, свет и прочие нагрузки (не отключай штатный вентилятор охлаждения).\n\n"
+    +"4. На открытом воздухе запусти «Обучение ХХ после сброса (10 мин)». Не нажимай педаль газа. ЭБУ обучается сам; приложение наблюдает и сохраняет журнал.\n\n"
+    +"5. Сравни ХХ до/после и проверь реакцию на нагрузку.\n\n"
+    +"Сервисный Actuator Test №30 штатного MUT-II служит для механической регулировки базового ХХ, а не сброса адаптаций. Его точная команда и безопасное освобождение через Vgate для этого ЭБУ ещё не подтверждены, поэтому принудительное управление не реализовано.")
+   .setPositiveButton("Понятно",(d,w)->showIscMenu()).setNegativeButton("Закрыть",null).show();
+ }
  private void chooseFactoryFuelSearch(){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
   final String[] modes={FuelDiagnosticPlan.MCD,FuelDiagnosticPlan.PETROL_CANDIDATES,FuelDiagnosticPlan.ENGINE_OFF,FuelDiagnosticPlan.PETROL_IDLE,FuelDiagnosticPlan.PETROL_LOAD};
@@ -290,28 +312,32 @@ public final class MainActivity extends Activity {
   }
   String message;
   if(searchMode==null)message="На стоянке, селектор P/N, ручник. Закрой навигатор полностью и другие OBD-программы. Двигатель прогрет, переключён на бензин; STAG оставь подключённым. Проверка OBD-II и расширенного MUT-II A0 только читает данные. Сначала оставь двигатель на холостом ходу; если проверка дойдёт до MUT-II A0, можно ненадолго плавно поднять обороты до 1500–2000 и снова отпустить педаль. Расход и коэффициенты не изменяются. Результат сохраняется в Download автоматически.";
+  else if(IscDiagnosticPlan.supports(searchMode)){
+   String action=IscDiagnosticPlan.KEY.equals(searchMode)?"Включи зажигание, двигатель НЕ запускай.":IscDiagnosticPlan.LEARN.equals(searchMode)?"После выполненного при необходимости сброса адаптаций прогрей мотор. 10 минут не нажимай газ.":IscDiagnosticPlan.LOAD.equals(searchMode)?"Прогрей мотор; сначала выключи дополнительную нагрузку. Включи и выключи её по подсказкам.":"Прогрей мотор до 80–95 °C; не нажимай газ.";
+   message="На открытом воздухе, автомобиль неподвижен, P, ручник. Закрой навигатор и другие OBD-программы. "+action+" Для работающего двигателя: только бензин, без нагрузки (кроме теста нагрузки). Сохранится журнал MUT. Только чтение; приложение не сбрасывает адаптации и не управляет РХХ.";
+  }
   else if(FuelDiagnosticPlan.MCD.equals(searchMode))message="На открытом воздухе: автомобиль неподвижен, селектор P, ручник. Прогрей двигатель и переключи на бензин. Закрой навигатор и другие OBD-программы; STAG оставь включённым. Не нажимай газ. Тест попробует открыть заводское соединение по адресу 0x10 и 20 секунд принимать пакеты. Никаких записей в ЭБУ или изменений калибровки. Даже если адаптер не поддерживает режим, журнал сохранится в Download.";
   else if(FuelDiagnosticPlan.PETROL_CANDIDATES.equals(searchMode))message="На открытом воздухе, остановись, селектор P, ручник. Двигатель прогрет, работает на бензине на холостом ходу. Закрой навигатор и другие OBD-программы; STAG оставь подключённым. Сначала выключи кондиционер и дополнительную нагрузку. Следи за подсказками: включи кондиционер (или обогрев заднего стекла), когда проверка попросит, затем выключи. Не нажимай газ. 6 коротких проходов, только чтение. Журнал сохранится в Download.";
   else {
    String mode=FuelDiagnosticPlan.ENGINE_OFF.equals(searchMode)?"Включи зажигание, НЕ запускай двигатель.":FuelDiagnosticPlan.PETROL_IDLE.equals(searchMode)?"Прогретый двигатель работает на бензине на холостом ходу. Не нажимай газ.":"Прогретый двигатель на бензине, холостой ход. Включи кондиционер (если доступен) или обогрев заднего стекла; не нажимай газ.";
    message="На открытом воздухе, автомобиль неподвижен, селектор P, ручник. Закрой навигатор полностью и другие OBD-программы. "+mode+" Оставь STAG включённым. Не меняй режим до конца проверки (обычно несколько минут). Два прохода по 191 адресу MUT A0; только чтение. Результат сохраняется в Download, даже если остановить проверку. Расход не меняется.";
   }
-  new AlertDialog.Builder(this).setTitle(searchMode==null?"Диагностика бензина":"Поиск заводского расхода")
+  new AlertDialog.Builder(this).setTitle(IscDiagnosticPlan.supports(searchMode)?"Калибровка РХХ":searchMode==null?"Диагностика бензина":"Поиск заводского расхода")
    .setMessage(message)
    .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,w)->{
     if(!ObdMonitorService.reserveDiagnostic()){toast("Vgate уже зарезервирован диагностикой");return;}
-    ProgressDialog progress=new ProgressDialog(this);progress.setTitle(searchMode==null?"OBD-II + Mitsubishi MUT":"Поиск расхода ЭБУ — MUT");
+    ProgressDialog progress=new ProgressDialog(this);progress.setTitle(IscDiagnosticPlan.supports(searchMode)?"РХХ — MUT-II":searchMode==null?"OBD-II + Mitsubishi MUT":"Поиск расхода ЭБУ — MUT");
     progress.setMessage("Подготовка Vgate");progress.setIndeterminate(true);
     progress.setCancelable(false);
     progress.setButton(DialogInterface.BUTTON_NEGATIVE,"Остановить",(x,y)->{if(fuelDiagnostic!=null)fuelDiagnostic.cancel();});
     fuelDiagnostic=new FuelDiagnostic(this,mac,prefs.getString("direct_transport","BLE"),searchMode,
       state->runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&progress.isShowing())progress.setMessage(state);}),
-      (saved,error)->runOnUiThread(()->{
+      (saved,error,summary)->runOnUiThread(()->{
        fuelDiagnostic=null;if(progress.isShowing())progress.dismiss();
        if(isFinishing()||isDestroyed())return;
        if(saved==null){toast(error);return;}
        new AlertDialog.Builder(this).setTitle("Журнал диагностики")
-        .setMessage((error.isEmpty()?"Проверка завершена":error)+"\nDownload/"+saved.name)
+        .setMessage((error.isEmpty()?"Проверка завершена":error)+(summary.isEmpty()?"":"\n\n"+summary)+"\nDownload/"+saved.name)
         .setNegativeButton("Закрыть",null).setPositiveButton("Поделиться",(x,y)->{
          Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM,saved.uri)
           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

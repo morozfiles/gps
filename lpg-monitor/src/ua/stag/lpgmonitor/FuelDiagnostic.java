@@ -7,7 +7,7 @@ import java.util.concurrent.*;
 
 final class FuelDiagnostic {
  interface Progress {void update(String state);}
- interface Finished {void done(JournalExport.Saved saved,String error);}
+ interface Finished {void done(JournalExport.Saved saved,String error,String summary);}
  private final Context ctx;private final String mac,transport,searchMode;
  private final Progress progress;private final Finished finished;
  private volatile boolean cancelled;
@@ -47,7 +47,7 @@ final class FuelDiagnostic {
    CountDownLatch opened=new CountDownLatch(1);
    h.post(()->{try{direct[0]=new DirectObd(ctx,new Handler(Looper.myLooper()));direct[0].startDiagnostic(mac,transport,plan);}finally{opened.countDown();}});
    if(!opened.await(5,TimeUnit.SECONDS))throw new IOException("Не удалось запустить Vgate");
-   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:plan.mcd()?90000:540000),nextCheck=0;
+   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:plan.mcd()?90000:plan.isc()?720000:540000),nextCheck=0;
    while(!cancelled&&SystemClock.elapsedRealtime()<deadline){
     final String[] state={""};final boolean[] closed={false};CountDownLatch snapshot=new CountDownLatch(1);
     h.post(()->{try{state[0]=direct[0].state();closed[0]=direct[0].isClosed();}finally{snapshot.countDown();}});
@@ -71,8 +71,8 @@ final class FuelDiagnostic {
    try(FileOutputStream out=ctx.openFileOutput("fuel-diagnostic.txt",Context.MODE_PRIVATE)){
     out.write((plan.report()+"\nRESULT="+error+"\n").getBytes(StandardCharsets.UTF_8));
    }catch(Exception e){error+="; запись журнала не удалась";}
-   try{saved=JournalExport.save(ctx,"fuel-diagnostic.txt",searchMode==null?"OBD-MUT-fuel":plan.mcd()?"OBD-MCD-test":"OBD-MUT-search-"+searchMode);}catch(Exception e){error+="; экспорт TXT: "+e.getMessage();}
-   finished.done(saved,error);
+   try{saved=JournalExport.save(ctx,"fuel-diagnostic.txt",searchMode==null?"OBD-MUT-fuel":plan.mcd()?"OBD-MCD-test":plan.isc()?"OBD-"+searchMode:"OBD-MUT-search-"+searchMode);}catch(Exception e){error+="; экспорт TXT: "+e.getMessage();}
+   finished.done(saved,error,plan.summary());
   }
  }
 }

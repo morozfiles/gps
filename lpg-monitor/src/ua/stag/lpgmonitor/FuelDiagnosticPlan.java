@@ -17,6 +17,7 @@ final class FuelDiagnosticPlan {
  static final String ENGINE_OFF="ENGINE_OFF", PETROL_IDLE="PETROL_IDLE", PETROL_LOAD="PETROL_LOAD", PETROL_CANDIDATES="PETROL_CANDIDATES", MCD="MCD";
  private static final String[] CANDIDATES={"21","29","2A","2F","04","1A","20","3C","5A","5B","5C","5D","5E","5F","79","7A","7B","7C","7D","7E","7F","9A","9B","A1","A2","A3","A7","A8","A9","AA","AC","B9"};
  private final String searchMode;
+ private final IscDiagnosticPlan isc;
  private int searchPass,searchTotal,searchDone,searchHandshakeReplies,searchReadReplies,searchReadAttempts;
  private boolean searchRpmConfirmed;
  private int handshakeAttempt=1;private long delayMillis=150;
@@ -24,6 +25,8 @@ final class FuelDiagnosticPlan {
  FuelDiagnosticPlan(){this(null);}
  FuelDiagnosticPlan(String mode){
   searchMode=mode;
+  isc=IscDiagnosticPlan.supports(mode)?new IscDiagnosticPlan(mode):null;
+  if(isc!=null)return;
   if(mode==null){setupObd();return;}
   if(MCD.equals(mode)){
    report.append("MCD broadcast experiment: ROM 88460011; slow init address 0x10 (hypothesis), ISO 9141-2, passive monitor 20 s. No ECU write, no actuator test. Raw frames retained; quantity scale unverified.\n");
@@ -77,12 +80,14 @@ final class FuelDiagnosticPlan {
   report.append("HANDSHAKE_RETRY ").append(reason).append('\n');
   handshakeAttempt++;delayMillis=4500;setupSearchHandshake();
  }
- long nextDelayMillis(){return delayMillis;}
+ long nextDelayMillis(){return isc!=null?isc.delay():delayMillis;}
  private boolean shortlist(){return PETROL_CANDIDATES.equals(searchMode);}
  private int maxPasses(){return shortlist()?6:2;}
  private String phase(){return searchPass<=2?"BASELINE":searchPass<=4?"LOAD":"RETURN";}
  private String action(){return searchPass<=2?"ХХ: нагрузка выключена":searchPass<=4?"ВКЛЮЧИ кондиционер / обогрев":"ВЫКЛЮЧИ дополнительную нагрузку";}
- String failure(){return failure;}
+ String failure(){return isc!=null?isc.failure():failure;}
+ boolean isc(){return isc!=null;}
+ String summary(){return isc!=null?isc.summary():"";}
  private void stopSearch(String reason){failure=reason;queue.clear();done=true;}
  private void startSearchPass(){
   searchPass++;searchDone=0;queue.clear();
@@ -147,9 +152,9 @@ final class FuelDiagnosticPlan {
  private void setupMut(){a0=false;mut=true;queue.clear();Collections.addAll(queue,ElmSpeedProtocol.SETUP);
   Collections.addAll(queue,ElmSpeedProtocol.MUT);Collections.addAll(queue,MUT);
   Collections.addAll(queue,"21","29","2A","1A","2C","38","21","29","2A");stage="MUT-II raw";}
- String command(){return done?null:queue.peek();}
- String stage(){return searchMode!=null&&searchPass>0?stage+" • "+searchDone+"/"+searchTotal+(shortlist()?" • "+action():""):stage;}
- boolean done(){return done;}
+ String command(){if(isc!=null)return isc.command();return done?null:queue.peek();}
+ String stage(){if(isc!=null)return isc.stage();return searchMode!=null&&searchPass>0?stage+" • "+searchDone+"/"+searchTotal+(shortlist()?" • "+action():""):stage;}
+ boolean done(){return isc!=null?isc.done():done;}
  static String responseHex(String raw,String command,String prefix,int bytes){
   for(String line:raw.toUpperCase(Locale.ROOT).split("[\\r\\n]+")){
    String hex=line.replaceAll("\\s+","");
@@ -202,6 +207,7 @@ final class FuelDiagnosticPlan {
  }
  static String fmt(double v){return String.format(Locale.ROOT,"%.3f",v);}
  void accept(String cmd,String raw,long elapsed,String stag){
+  if(isc!=null){isc.accept(cmd,raw,elapsed,stag);return;}
   if(done||!cmd.equals(queue.peek()))return;
   queue.remove();delayMillis=150;
   if(mcd()){acceptMcd(cmd,raw,elapsed,stag);return;}
@@ -244,5 +250,5 @@ final class FuelDiagnosticPlan {
    }else setupA0();
   }
  }
- String report(){if(mcd())return report.toString()+"\nMCD valid frames="+mcdFrames+"; complete="+(done&&failure.isEmpty())+"; failure="+failure+"\n";return report.toString()+"\nOBD valid replies="+obdResponses+"; MUT valid replies="+mutResponses+"; MUT A0 valid replies="+a0Responses+"; complete="+(done&&failure.isEmpty())+"\n"+(searchMode==null?"":"SEARCH mode="+searchMode+"; pass="+searchPass+"; attempts="+searchReadAttempts+"; valid="+searchReadReplies+"; failure="+failure+"\n");}
+ String report(){if(isc!=null)return isc.report();if(mcd())return report.toString()+"\nMCD valid frames="+mcdFrames+"; complete="+(done&&failure.isEmpty())+"; failure="+failure+"\n";return report.toString()+"\nOBD valid replies="+obdResponses+"; MUT valid replies="+mutResponses+"; MUT A0 valid replies="+a0Responses+"; complete="+(done&&failure.isEmpty())+"\n"+(searchMode==null?"":"SEARCH mode="+searchMode+"; pass="+searchPass+"; attempts="+searchReadAttempts+"; valid="+searchReadReplies+"; failure="+failure+"\n");}
 }
