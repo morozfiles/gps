@@ -38,7 +38,28 @@ public final class FuelDiagnosticPlanTest{
   testSearch(FuelDiagnosticPlan.PETROL_LOAD);
   testSearchStops();
   testShortlistAndRetry();
+  testMcd();
   System.out.println("PASS: OBD + Mitsubishi A0, checksum, bounded raw fallback, factory search table/guards");
+ }
+ static void testMcd(){
+  String frame="01 00 00 00 01 17 00 00 00 00 00 00 00 00 19";
+  check(FuelDiagnosticPlan.mcdQuantity(frame)==279);
+  check(FuelDiagnosticPlan.mcdQuantity(frame.replace("19","18"))==-1);
+  check(FuelDiagnosticPlan.mcdQuantity("01 00")==-1);
+  for(int scenario=0;scenario<4;scenario++){
+   FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD);int steps=0;boolean monitored=false;
+   while(p.command()!=null&&steps++<30){
+    String c=p.command();check(c.startsWith("AT"));monitored|=c.equals("ATMA");
+    String raw=c.equals("ATMA")?(scenario==0?frame+"\r"+frame:scenario==3?frame+"\nMONITOR_STOP_TIMEOUT":"NO DATA"):"OK";
+    if(scenario==1&&c.equals("ATIIA10"))raw="?";
+    p.accept(c,raw,steps*1000,"STAG test");
+   }
+   check(p.done()&&steps<30);
+   check(monitored==(scenario!=1));
+   check(p.failure().isEmpty()==(scenario==0));
+   if(scenario==0)check(p.report().contains("MCD valid frames=2"));
+   if(scenario==3)check(p.report().contains("MCD valid frames=1"));
+  }
  }
  static String searchReply(String cmd,boolean running,boolean moving){
   if(cmd.equals("0100"))return "4100BE3EB810";

@@ -58,7 +58,7 @@ final class DirectObd {
   return true;
  }
  private boolean fail(String reason){close();state=reason;return false;}
- void close(){closed=true;pending=null;stamp=0;speed=Double.NaN;BluetoothSocket socket=spp;spp=null;sppOut=null;if(socket!=null)try{socket.close();}catch(IOException ignored){}if(sppWriter!=null){sppWriter.shutdownNow();sppWriter=null;}if(sppReader!=null){sppReader.interrupt();sppReader=null;}BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}}
+ void close(){if(!closed&&diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)){diagnostic.accept(pending,buffer.toString()+"\nMONITOR_INTERRUPTED",SystemClock.elapsedRealtime(),"partial capture");}closed=true;pending=null;stamp=0;speed=Double.NaN;BluetoothSocket socket=spp;spp=null;sppOut=null;if(socket!=null)try{socket.close();}catch(IOException ignored){}if(sppWriter!=null){sppWriter.shutdownNow();sppWriter=null;}if(sppReader!=null){sppReader.interrupt();sppReader=null;}BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}}
  private boolean current(BluetoothGatt g){return !closed&&gatt==g;}
  private final BluetoothGattCallback callback=new BluetoothGattCallback(){
   @Override public void onConnectionStateChange(BluetoothGatt g,int status,int newState){h.post(()->{if(!current(g))return;if(status!=0||newState==BluetoothProfile.STATE_DISCONNECTED){fail("OBD отключён");return;}if(newState==BluetoothProfile.STATE_CONNECTED&&!g.discoverServices())fail("Не удалось прочитать службы BLE");});}
@@ -72,20 +72,33 @@ final class DirectObd {
  private void sendNext(){
   if(closed||pending!=null)return;
   try{String cmd=diagnostic==null?protocol.command():diagnostic.command();if(cmd==null){if(diagnostic!=null){close();state="Диагностика завершена";}else fail(protocol.detail);return;}pending=cmd;lastSent=SystemClock.elapsedRealtime();state="Vgate "+transport+" • "+(diagnostic==null?protocol.label():diagnostic.stage())+" • "+cmd;final long id=++requestId;buffer.setLength(0);byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
-   if(ObdTransport.SPP.equals(transport)){
-    final OutputStream out=sppOut;final BluetoothSocket socket=spp;
-    if(out==null||socket==null||sppWriter==null){fail("SPP не готов");return;}
-    sppWriter.execute(()->{try{out.write(bytes);out.flush();}catch(IOException|RuntimeException e){h.post(()->{if(!closed&&spp==socket)fail("Ошибка передачи SPP");});}});
-   }else{
-    int kind=(tx.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT:BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
-    if(gatt.writeCharacteristic(tx,bytes,kind)!=BluetoothStatusCodes.SUCCESS){fail("OBD не принял запрос");return;}
-   }
-   h.postDelayed(()->{if(!closed&&pending!=null&&requestId==id)processReply("TIMEOUT");},ElmSpeedProtocol.COMMAND_TIMEOUT);
+   if(!write(bytes))return;
+   boolean monitor=diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(cmd);
+   h.postDelayed(()->{
+    if(closed||pending==null||requestId!=id)return;
+    if(!monitor){processReply("TIMEOUT");return;}
+    // ELM monitor mode is stopped by one CR, not an ECU request.
+    if(!write(new byte[]{13}))return;
+    h.postDelayed(()->{
+     if(!closed&&pending!=null&&requestId==id)processReply(buffer.toString()+"\nMONITOR_STOP_TIMEOUT");
+    },2500);
+   },monitor?20000:ElmSpeedProtocol.COMMAND_TIMEOUT);
   }catch(Exception e){fail("Ошибка запроса OBD");}
+ }
+ private boolean write(byte[] bytes){
+  if(ObdTransport.SPP.equals(transport)){
+   final OutputStream out=sppOut;final BluetoothSocket socket=spp;
+   if(out==null||socket==null||sppWriter==null)return fail("SPP не готов");
+   sppWriter.execute(()->{try{out.write(bytes);out.flush();}catch(IOException|RuntimeException e){h.post(()->{if(!closed&&spp==socket)fail("Ошибка передачи SPP");});}});
+  }else{
+   int kind=(tx.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT:BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
+   if(gatt.writeCharacteristic(tx,bytes,kind)!=BluetoothStatusCodes.SUCCESS)return fail("OBD не принял запрос");
+  }
+  return true;
  }
  private void feed(byte[] data){
   if(closed||pending==null)return;buffer.append(new String(data,StandardCharsets.US_ASCII).replace("\u0000",""));
-  if(buffer.length()>4096){fail("Переполнение ответа OBD");return;}
+  if(buffer.length()>(diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)?65536:4096)){fail("Переполнение ответа OBD");return;}
   int end=buffer.indexOf(">");if(end<0)return;
   processReply(buffer.substring(0,end));
  }

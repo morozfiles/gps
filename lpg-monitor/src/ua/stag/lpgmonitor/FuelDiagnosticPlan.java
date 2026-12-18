@@ -14,7 +14,7 @@ final class FuelDiagnosticPlan {
  private final StringBuilder report=new StringBuilder("FUEL DIAGNOSTIC OBD-II + MUT-II\nMUT meanings/scales are ECU-dependent; raw replies retained.\n");
  private int index;private boolean mut,a0,a0Repeated,done,obdFound;private int obdResponses,mutResponses,a0Responses;private int prevIpwHigh=-1;private long prevIpwAt;
  private String stage="OBD-II ISO/KWP";
- static final String ENGINE_OFF="ENGINE_OFF", PETROL_IDLE="PETROL_IDLE", PETROL_LOAD="PETROL_LOAD", PETROL_CANDIDATES="PETROL_CANDIDATES";
+ static final String ENGINE_OFF="ENGINE_OFF", PETROL_IDLE="PETROL_IDLE", PETROL_LOAD="PETROL_LOAD", PETROL_CANDIDATES="PETROL_CANDIDATES", MCD="MCD";
  private static final String[] CANDIDATES={"21","29","2A","2F","04","1A","20","3C","5A","5B","5C","5D","5E","5F","79","7A","7B","7C","7D","7E","7F","9A","9B","A1","A2","A3","A7","A8","A9","AA","AC","B9"};
  private final String searchMode;
  private int searchPass,searchTotal,searchDone,searchHandshakeReplies,searchReadReplies,searchReadAttempts;
@@ -25,10 +25,46 @@ final class FuelDiagnosticPlan {
  FuelDiagnosticPlan(String mode){
   searchMode=mode;
   if(mode==null){setupObd();return;}
+  if(MCD.equals(mode)){
+   report.append("MCD broadcast experiment: ROM 88460011; slow init address 0x10 (hypothesis), ISO 9141-2, passive monitor 20 s. No ECU write, no actuator test. Raw frames retained; quantity scale unverified.\n");
+   Collections.addAll(queue,"ATZ","ATE0","ATL0","ATS1","ATH1","ATSP3","ATAL","ATKW0","ATIIA10","ATSI","ATKW","ATMA","ATPC");
+   stage="MCD: инициализация 0x10";return;
+  }
   if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode)&&!PETROL_CANDIDATES.equals(mode))throw new IllegalArgumentException("search mode");
   report.append("FACTORY FUEL SEARCH: ").append(mode).append("\nOnly ISO9141-2 mode A0 table reads 01..BF; no raw MUT commands, actuator tests, writes or DTC clear.\nTimed passes; periodic reference RPM, injection pulse and vehicle speed. Unknown byte meanings are not asserted.\n");
   if(PETROL_CANDIDATES.equals(mode))report.append("SHORTLIST: six cycles, 2 baseline / 2 load / 2 return; raw candidates only.\n");
   setupSearchHandshake();
+ }
+ boolean mcd(){return MCD.equals(searchMode);}
+ static int mcdQuantity(String line){
+  String hex=line.toUpperCase(Locale.ROOT).replaceAll("\\s+","");
+  if(!hex.matches("01[0-9A-F]{28}"))return -1;
+  int sum=0;for(int i=0;i<28;i+=2)sum+=Integer.parseInt(hex.substring(i,i+2),16);
+  if((sum&255)!=Integer.parseInt(hex.substring(28,30),16))return -1;
+  return Integer.parseInt(hex.substring(8,12),16);
+ }
+ private int mcdFrames;
+ private void acceptMcd(String cmd,String raw,long elapsed,String stag){
+  report.append(elapsed).append(" MCD ").append(cmd).append(" =>\n").append(raw).append("\n| ").append(stag).append('\n');
+  if("ATMA".equals(cmd)){
+   for(String line:raw.split("[\\r\\n]+")){
+    int q=mcdQuantity(line);
+    if(q>=0){mcdFrames++;report.append("MCD_FRAME candidate_fuel_count=").append(q).append(" raw=").append(line).append('\n');}
+   }
+   if(raw.contains("MONITOR_STOP_TIMEOUT")||raw.contains("MONITOR_INTERRUPTED")){
+    stopSearch("Мониторинг прерван; сырые данные сохранены");return;
+   }
+   if(mcdFrames==0)failure="Нет подтверждённых 15-байтовых кадров MCD; журнал сохранён";
+   stage="MCD: завершение";return;
+  }
+  String upper=raw.toUpperCase(Locale.ROOT);
+  if("TIMEOUT".equals(raw)){stopSearch("Нет приглашения ELM");return;}
+  // ATKW is an informational query only; clones may not support it.
+  if(!cmd.equals("ATZ")&&!cmd.equals("ATKW")&&!cmd.equals("ATPC")&&(!upper.contains("OK")||upper.contains("ERROR"))){
+   stopSearch("Команда "+cmd+" не подтверждена; журнал сохранён");return;
+  }
+  if("ATSI".equals(cmd))stage="MCD: пассивный приём (20 секунд)";
+  if(queue.isEmpty())done=true;
  }
  private void setupSearchHandshake(){
   queue.clear();searchHandshakeReplies=0;searchRpmConfirmed=false;obdFound=false;prevIpwHigh=-1;
@@ -168,6 +204,7 @@ final class FuelDiagnosticPlan {
  void accept(String cmd,String raw,long elapsed,String stag){
   if(done||!cmd.equals(queue.peek()))return;
   queue.remove();delayMillis=150;
+  if(mcd()){acceptMcd(cmd,raw,elapsed,stag);return;}
   if(searchMode!=null){acceptSearch(cmd,raw,elapsed,stag);return;}
   String decoded="";
   if(a0){
@@ -207,5 +244,5 @@ final class FuelDiagnosticPlan {
    }else setupA0();
   }
  }
- String report(){return report.toString()+"\nOBD valid replies="+obdResponses+"; MUT valid replies="+mutResponses+"; MUT A0 valid replies="+a0Responses+"; complete="+(done&&failure.isEmpty())+"\n"+(searchMode==null?"":"SEARCH mode="+searchMode+"; pass="+searchPass+"; attempts="+searchReadAttempts+"; valid="+searchReadReplies+"; failure="+failure+"\n");}
+ String report(){if(mcd())return report.toString()+"\nMCD valid frames="+mcdFrames+"; complete="+(done&&failure.isEmpty())+"; failure="+failure+"\n";return report.toString()+"\nOBD valid replies="+obdResponses+"; MUT valid replies="+mutResponses+"; MUT A0 valid replies="+a0Responses+"; complete="+(done&&failure.isEmpty())+"\n"+(searchMode==null?"":"SEARCH mode="+searchMode+"; pass="+searchPass+"; attempts="+searchReadAttempts+"; valid="+searchReadReplies+"; failure="+failure+"\n");}
 }
