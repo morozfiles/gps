@@ -102,7 +102,9 @@ final class DirectObd {
    stag+=" petrol_profile=MD319791 petrol_factor="+PetrolModel.configuredMultiplier(Double.longBitsToDouble(p.getLong("petrol_factor",Double.doubleToLongBits(1))));
    diagnostic.accept(cmd,reply,now,stag);
    if("TIMEOUT".equals(reply)){fail("Нет приглашения ELM; диагностика прервана");return;}
-   h.postDelayed(this::sendNext,150);return;
+   long delay=diagnostic.nextDelayMillis();
+   if(delay>150)state="Vgate "+transport+" • "+diagnostic.stage()+" • ожидание";
+   h.postDelayed(this::sendNext,delay);return;
   }
   double v=protocol.accept(cmd,reply);
   state="Vgate "+transport+" • "+protocol.detail;

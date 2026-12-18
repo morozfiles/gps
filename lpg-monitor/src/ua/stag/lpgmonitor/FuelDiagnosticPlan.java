@@ -14,33 +14,54 @@ final class FuelDiagnosticPlan {
  private final StringBuilder report=new StringBuilder("FUEL DIAGNOSTIC OBD-II + MUT-II\nMUT meanings/scales are ECU-dependent; raw replies retained.\n");
  private int index;private boolean mut,a0,a0Repeated,done,obdFound;private int obdResponses,mutResponses,a0Responses;private int prevIpwHigh=-1;private long prevIpwAt;
  private String stage="OBD-II ISO/KWP";
- static final String ENGINE_OFF="ENGINE_OFF", PETROL_IDLE="PETROL_IDLE", PETROL_LOAD="PETROL_LOAD";
+ static final String ENGINE_OFF="ENGINE_OFF", PETROL_IDLE="PETROL_IDLE", PETROL_LOAD="PETROL_LOAD", PETROL_CANDIDATES="PETROL_CANDIDATES";
+ private static final String[] CANDIDATES={"21","29","2A","2F","04","1A","20","3C","5A","5B","5C","5D","5E","5F","79","7A","7B","7C","7D","7E","7F","9A","9B","A1","A2","A3","A7","A8","A9","AA","AC","B9"};
  private final String searchMode;
  private int searchPass,searchTotal,searchDone,searchHandshakeReplies,searchReadReplies,searchReadAttempts;
  private boolean searchRpmConfirmed;
+ private int handshakeAttempt=1;private long delayMillis=150;
  private String failure="";
  FuelDiagnosticPlan(){this(null);}
  FuelDiagnosticPlan(String mode){
   searchMode=mode;
   if(mode==null){setupObd();return;}
-  if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode))throw new IllegalArgumentException("search mode");
-  report.append("FACTORY FUEL SEARCH: ").append(mode).append("\nOnly ISO9141-2 mode A0 table reads 01..BF; no raw MUT commands, actuator tests, writes or DTC clear.\nTwo timed passes; periodic reference RPM, injection pulse and vehicle speed. Unknown byte meanings are not asserted.\n");
+  if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode)&&!PETROL_CANDIDATES.equals(mode))throw new IllegalArgumentException("search mode");
+  report.append("FACTORY FUEL SEARCH: ").append(mode).append("\nOnly ISO9141-2 mode A0 table reads 01..BF; no raw MUT commands, actuator tests, writes or DTC clear.\nTimed passes; periodic reference RPM, injection pulse and vehicle speed. Unknown byte meanings are not asserted.\n");
+  if(PETROL_CANDIDATES.equals(mode))report.append("SHORTLIST: six cycles, 2 baseline / 2 load / 2 return; raw candidates only.\n");
+  setupSearchHandshake();
+ }
+ private void setupSearchHandshake(){
+  queue.clear();searchHandshakeReplies=0;searchRpmConfirmed=false;obdFound=false;prevIpwHigh=-1;
   Collections.addAll(queue,ElmSpeedProtocol.SETUP);
   Collections.addAll(queue,"ATSP3","0100","010C","ATH1","ATAL","A004","A021","A029");
-  stage="MUT SEARCH handshake "+mode;
+  stage="MUT SEARCH handshake "+searchMode+" attempt="+handshakeAttempt+"/3";
  }
+ private void retrySearchHandshake(String reason){
+  if(handshakeAttempt>=3){stopSearch(reason+" (3 попытки)");return;}
+  report.append("HANDSHAKE_RETRY ").append(reason).append('\n');
+  handshakeAttempt++;delayMillis=4500;setupSearchHandshake();
+ }
+ long nextDelayMillis(){return delayMillis;}
+ private boolean shortlist(){return PETROL_CANDIDATES.equals(searchMode);}
+ private int maxPasses(){return shortlist()?6:2;}
+ private String phase(){return searchPass<=2?"BASELINE":searchPass<=4?"LOAD":"RETURN";}
+ private String action(){return searchPass<=2?"ХХ: нагрузка выключена":searchPass<=4?"ВКЛЮЧИ кондиционер / обогрев":"ВЫКЛЮЧИ дополнительную нагрузку";}
  String failure(){return failure;}
  private void stopSearch(String reason){failure=reason;queue.clear();done=true;}
  private void startSearchPass(){
   searchPass++;searchDone=0;queue.clear();
   // A0 is a table-read service on the verified ISO session. Never issue bare IDs,
   // or IDs >= C0 (actuation/special routines in native MUT implementations).
-  for(int id=1;id<=0xBF;id++){
+  if(shortlist()){
+   for(String id:CANDIDATES)queue.add("A0"+id);
+   Collections.addAll(queue,"A021","A029","A02A","A02F");
+   if(searchPass==3||searchPass==5)delayMillis=6500;
+  }else for(int id=1;id<=0xBF;id++){
    if((id-1)%32==0)Collections.addAll(queue,"A021","A029","A02A","A02F");
    queue.add(String.format(Locale.ROOT,"A0%02X",id));
   }
-  Collections.addAll(queue,"A021","A029","A02A","A02F");
-  searchTotal=queue.size();stage="MUT SEARCH "+searchMode+" pass="+searchPass+"/2";
+  if(!shortlist())Collections.addAll(queue,"A021","A029","A02A","A02F");
+  searchTotal=queue.size();stage="MUT SEARCH "+searchMode+" pass="+searchPass+"/"+maxPasses()+(shortlist()?" phase="+phase():"");
  }
  private void acceptSearch(String cmd,String raw,long elapsed,String stag){
   String decoded="";int value=-1;
@@ -64,17 +85,18 @@ final class FuelDiagnosticPlan {
   }
   report.append(elapsed).append(" ").append(stage).append(" ").append(cmd).append(" => ").append(raw.replace('\r',' ').replace('\n',' ')).append(" | ").append(decoded).append(" | ").append(stag).append('\n');
   if("TIMEOUT".equals(raw)){stopSearch("Нет приглашения ELM; поиск прерван");return;}
+  if(searchPass==0&&cmd.equals("010C")&&!obdFound){retrySearchHandshake("Не удалось открыть сеанс ISO 9141-2");return;}
   if(cmd.equals("ATSP3")&&!raw.toUpperCase(Locale.ROOT).contains("OK")){stopSearch("Не удалось выбрать ISO 9141-2");return;}
   if(cmd.equals("A021")){
-   if(value<0){stopSearch("Нет контрольного ответа MUT RPM; поиск прерван");return;}
+   if(value<0){if(searchPass==0)retrySearchHandshake("Нет контрольного ответа MUT RPM");else stopSearch("Нет контрольного ответа MUT RPM; поиск прерван");return;}
    if(ENGINE_OFF.equals(searchMode)?value!=0:value<10){stopSearch("Режим двигателя не соответствует выбранному; повтори проверку");return;}
   }
   if(cmd.equals("A02F")&&value!=0){stopSearch(value<0?"Нет контрольного ответа MUT скорости":"Автомобиль движется; поиск прерван");return;}
   if(queue.isEmpty()){
    if(searchPass==0){
-    if(!obdFound||!searchRpmConfirmed||searchHandshakeReplies<2){stopSearch("MUT A0 не подтверждён; поиск не запущен");return;}
+    if(!obdFound||!searchRpmConfirmed||searchHandshakeReplies<2){retrySearchHandshake("MUT A0 не подтверждён");return;}
     startSearchPass();
-   }else if(searchPass<2)startSearchPass();else done=true;
+   }else if(searchPass<maxPasses())startSearchPass();else done=true;
   }
  }
  private void setupObd(){queue.clear();Collections.addAll(queue,ElmSpeedProtocol.SETUP);
@@ -90,7 +112,7 @@ final class FuelDiagnosticPlan {
   Collections.addAll(queue,ElmSpeedProtocol.MUT);Collections.addAll(queue,MUT);
   Collections.addAll(queue,"21","29","2A","1A","2C","38","21","29","2A");stage="MUT-II raw";}
  String command(){return done?null:queue.peek();}
- String stage(){return searchMode!=null&&searchPass>0?stage+" • "+searchDone+"/"+searchTotal:stage;}
+ String stage(){return searchMode!=null&&searchPass>0?stage+" • "+searchDone+"/"+searchTotal+(shortlist()?" • "+action():""):stage;}
  boolean done(){return done;}
  static String responseHex(String raw,String command,String prefix,int bytes){
   for(String line:raw.toUpperCase(Locale.ROOT).split("[\\r\\n]+")){
@@ -145,7 +167,7 @@ final class FuelDiagnosticPlan {
  static String fmt(double v){return String.format(Locale.ROOT,"%.3f",v);}
  void accept(String cmd,String raw,long elapsed,String stag){
   if(done||!cmd.equals(queue.peek()))return;
-  queue.remove();
+  queue.remove();delayMillis=150;
   if(searchMode!=null){acceptSearch(cmd,raw,elapsed,stag);return;}
   String decoded="";
   if(a0){

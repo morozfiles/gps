@@ -37,6 +37,7 @@ public final class FuelDiagnosticPlanTest{
   testSearch(FuelDiagnosticPlan.PETROL_IDLE);
   testSearch(FuelDiagnosticPlan.PETROL_LOAD);
   testSearchStops();
+  testShortlistAndRetry();
   System.out.println("PASS: OBD + Mitsubishi A0, checksum, bounded raw fallback, factory search table/guards");
  }
  static String searchReply(String cmd,boolean running,boolean moving){
@@ -69,6 +70,23 @@ public final class FuelDiagnosticPlanTest{
   check(p.report().contains("SEARCH mode="+mode+"; pass=2; attempts=438;"));
   check(p.report().contains("complete=true"));
   check(p.report().contains("NO DATA"));
+ }
+ static void testShortlistAndRetry(){
+  FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.PETROL_CANDIDATES);
+  int steps=0;boolean retried=false;int[] phase=new int[6];int delays=0;
+  while(p.command()!=null&&steps++<300){
+   String cmd=p.command(),stage=p.stage();
+   String reply=searchReply(cmd,true,false);
+   if(stage.contains("attempt=1/3")&&(cmd.equals("0100")||cmd.equals("010C")))reply="BUS INIT: ...ERROR";
+   for(int i=0;i<6;i++)if(stage.contains("pass="+(i+1)+"/6"))phase[i]++;
+   p.accept(cmd,reply,steps*500,"STAG sample");
+   if(p.nextDelayMillis()==4500)retried=true;
+   if(p.nextDelayMillis()==6500)delays++;
+  }
+  check(p.done()&&p.failure().isEmpty()&&retried&&delays==2);
+  for(int n:phase)check(n==36);
+  check(p.report().contains("HANDSHAKE_RETRY"));
+  check(p.report().contains("pass=6; attempts=216;"));
  }
  static void testSearchStops(){
   for(int scenario=0;scenario<4;scenario++){

@@ -274,9 +274,9 @@ public final class MainActivity extends Activity {
  }
  private void chooseFactoryFuelSearch(){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
-  final String[] modes={FuelDiagnosticPlan.ENGINE_OFF,FuelDiagnosticPlan.PETROL_IDLE,FuelDiagnosticPlan.PETROL_LOAD};
+  final String[] modes={FuelDiagnosticPlan.PETROL_CANDIDATES,FuelDiagnosticPlan.ENGINE_OFF,FuelDiagnosticPlan.PETROL_IDLE,FuelDiagnosticPlan.PETROL_LOAD};
   new AlertDialog.Builder(this).setTitle("Поиск параметра расхода ЭБУ")
-   .setItems(new String[]{"1. Зажигание включено, двигатель заглушен","2. Прогретый двигатель, бензин, холостой ход","3. Бензин, холостой ход с дополнительной нагрузкой (необязательно)"},(d,i)->startFuelDiagnostic(modes[i]))
+   .setItems(new String[]{"Короткий тест кандидатов (по журналам 0.54)","Полный: зажигание включено, двигатель заглушен","Полный: прогретый двигатель, бензин, холостой ход","Полный: бензин, холостой ход с дополнительной нагрузкой"},(d,i)->startFuelDiagnostic(modes[i]))
    .setNegativeButton("Отмена",null).show();
  }
  private void startFuelDiagnostic(){startFuelDiagnostic(null);}
@@ -290,6 +290,7 @@ public final class MainActivity extends Activity {
   }
   String message;
   if(searchMode==null)message="На стоянке, селектор P/N, ручник. Закрой навигатор полностью и другие OBD-программы. Двигатель прогрет, переключён на бензин; STAG оставь подключённым. Проверка OBD-II и расширенного MUT-II A0 только читает данные. Сначала оставь двигатель на холостом ходу; если проверка дойдёт до MUT-II A0, можно ненадолго плавно поднять обороты до 1500–2000 и снова отпустить педаль. Расход и коэффициенты не изменяются. Результат сохраняется в Download автоматически.";
+  else if(FuelDiagnosticPlan.PETROL_CANDIDATES.equals(searchMode))message="На открытом воздухе, остановись, селектор P, ручник. Двигатель прогрет, работает на бензине на холостом ходу. Закрой навигатор и другие OBD-программы; STAG оставь подключённым. Сначала выключи кондиционер и дополнительную нагрузку. Следи за подсказками: включи кондиционер (или обогрев заднего стекла), когда проверка попросит, затем выключи. Не нажимай газ. 6 коротких проходов, только чтение. Журнал сохранится в Download.";
   else {
    String mode=FuelDiagnosticPlan.ENGINE_OFF.equals(searchMode)?"Включи зажигание, НЕ запускай двигатель.":FuelDiagnosticPlan.PETROL_IDLE.equals(searchMode)?"Прогретый двигатель работает на бензине на холостом ходу. Не нажимай газ.":"Прогретый двигатель на бензине, холостой ход. Включи кондиционер (если доступен) или обогрев заднего стекла; не нажимай газ.";
    message="На открытом воздухе, автомобиль неподвижен, селектор P, ручник. Закрой навигатор полностью и другие OBD-программы. "+mode+" Оставь STAG включённым. Не меняй режим до конца проверки (обычно несколько минут). Два прохода по 191 адресу MUT A0; только чтение. Результат сохраняется в Download, даже если остановить проверку. Расход не меняется.";
