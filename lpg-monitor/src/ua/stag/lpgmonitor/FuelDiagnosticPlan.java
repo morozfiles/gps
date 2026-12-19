@@ -54,9 +54,10 @@ final class FuelDiagnosticPlan {
  // ROM 88460011: Q = min(65535, round(2 * snapshot / 117)).
  // The working assumption is 4 us per effective pulse tick and a 500 ms window.
  // Reference profile only. Never apply the STAG pulse/dead-time corrections here.
- static double mcdRate(double q){
+ static double mcdRate(double q){return mcdReference(q)*PetrolModel.PROFILE_FACTOR;}
+ static double mcdReference(double q){
   if(!(q>=0&&q<65535))return Double.NaN;
-  return q*234e-6/0.5*PetrolModel.FLOW_CC_MIN*PetrolModel.PROFILE_FACTOR*0.06;
+  return q*234e-6/0.5*PetrolModel.FLOW_CC_MIN*0.06;
  }
  static String rateText(double q){double v=mcdRate(q);return Double.isFinite(v)?String.format(Locale.ROOT,"%.2f",v):"—";}
  private String panel="";
@@ -70,7 +71,7 @@ final class FuelDiagnosticPlan {
  private void decodeMcd(String line,int q,String stag,long now,int i,boolean stable){
   String h=line.split("<",2)[0].replaceAll("\\s+","");
   int[] d=new int[15];for(int j=0;j<15;j++)d[j]=Integer.parseInt(h.substring(2*j,2*j+2),16);
-  String mode=currentStag&&stag.contains(" БЕНЗИН •")?"Бензин":currentStag&&stag.contains(" ГАЗ •")?"Газ":"Топливо неизвестно";
+  String mode=currentStag&&stag.contains(" БЕНЗИН ")?"Бензин":currentStag&&stag.contains(" ГАЗ •")?"Газ":"Топливо неизвестно";
   boolean gap=latest>=0&&now-latest>1500;
   if(gap)gaps++;
   if(gap||prevStep!=i||!mode.equals(lastMode)||q==0||q==65535){winCount=winIndex=0;}

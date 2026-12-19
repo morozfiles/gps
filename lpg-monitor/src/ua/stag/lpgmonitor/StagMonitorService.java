@@ -78,6 +78,7 @@ public final class StagMonitorService extends Service {
    if(journey.running){journey.gap();journey.finish();SharedPreferences.Editor e=prefs.edit();writeJourney(e);e.commit();}
   }
  }
+ private String rateSource="";
  private double petrolRate=Double.NaN,gasRate=Double.NaN;
  private int fuelMode,engineRpm,trayFuel=10;
  // UI reset and service persistence share a lock. A frame already in flight
@@ -211,7 +212,7 @@ public final class StagMonitorService extends Service {
   boolean trayChanged=prefs.getInt("bar_selected_fuel",10)!=trayFuel;
   e.putInt("bar_selected_fuel",trayFuel);
   if(fresh)e.putInt("last_fuel_mode",fuelMode).putInt("last_engine_rpm",engineRpm);
-  e.putLong("gas_display_rate",Double.doubleToLongBits(fresh?gasRate:Double.NaN))
+  e.putString("rate_source",fresh?rateSource:"").putLong("gas_display_rate",Double.doubleToLongBits(fresh?gasRate:Double.NaN))
    .putLong("petrol_live_lph",Double.doubleToLongBits(fresh?petrolRate:Double.NaN))
    .putInt("petrol_calc_version",BarAverage.PETROL_VERSION)
    .putLong("petrol_period_start",petrolBar.start).putLong("petrol_block_count",petrolBar.count)
@@ -325,7 +326,9 @@ public final class StagMonitorService extends Service {
    while(!stop){
     guard();if(ResumePolicy.slept(sessionClock,sleepClock()))throw new InterruptedIOException("Пробуждение магнитолы");send(control,"LIVE");byte[] bytes=response(0x94,109,8000);
     String hex=StagFrames.hex(bytes);Decoder.Sample s=Decoder.frame(hex);
-    lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);fuelMode=PetrolModel.effectiveMode(s);engineRpm=s.rpm;gasRate=PetrolModel.gasRate(s);petrolRate=PetrolModel.referenceLph(s);model.add(s,now);
+    lastFrame=SystemClock.elapsedRealtime();double now=lastFrame/1000.0;rate=FuelModel.rate(s);fuelMode=PetrolModel.effectiveMode(s);engineRpm=s.rpm;gasRate=PetrolModel.gasRate(s);double mcd=McdStream.shared.petrol(s,lastFrame);
+    petrolRate=Double.isFinite(mcd)?mcd:PetrolModel.referenceLph(s);
+    rateSource=fuelMode==10?"Газ • STAG 0x67":fuelMode!=1?"Топливо не определено":s.rpm==0?"Двигатель выключен":Double.isFinite(mcd)?"Бензин • MCD":"Бензин • STAG";model.add(s,now);
     // Read speed, timestamp and distance from one atomic preferences snapshot.
     Map<String,?> snapshot=prefs.getAll();
     Object speedValue=snapshot.get("obd_speed"),atValue=snapshot.get("obd_at");
@@ -352,7 +355,7 @@ public final class StagMonitorService extends Service {
     }
     trip.add(now,gasRate,fuelMode,odometer,gaps,obd&&fuelMode==10);
     latest=(fuelMode==10?"ГАЗ":fuelMode==1?(s.mode==1?"БЕНЗИН":"БЕНЗИН (прогрев, по форсункам)"):"НЕИЗВЕСТНО")+" • "+s.rpm+" об/мин\nРежим STAG: "+s.mode+" → "+fuelMode+"\nPID 0x67: "+s.gcInstant+"\nГаз: "+Arrays.toString(s.gas)+"\nБензин: "+Arrays.toString(s.petrol);
-    byte[] line=("LIVE_OK "+model.total.frames+" uptime="+String.format(Locale.ROOT,"%.3f",now)+"\nFRAME cmd=94 len=109 CHECKSUM_OK hex="+hex+"\n").getBytes(StandardCharsets.UTF_8);
+    byte[] line=("LIVE_OK "+model.total.frames+" uptime="+String.format(Locale.ROOT,"%.3f",now)+"\nFRAME cmd=94 len=109 CHECKSUM_OK hex="+hex+"\nSOURCE "+rateSource+" petrol_ref_lph="+petrolRate+" gc="+s.gcInstant+"\n").getBytes(StandardCharsets.UTF_8);
     if(logBytes+line.length>3500000){journal.close();journal=openFileOutput(JOURNAL,MODE_PRIVATE);logBytes=0;}
     journal.write(line);logBytes+=line.length;publish("STAG подключён",true);
     long next=SystemClock.elapsedRealtime()+650;

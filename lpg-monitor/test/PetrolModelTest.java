@@ -40,6 +40,30 @@ public final class PetrolModelTest{
  }
  public static void main(String[] args)throws Exception{
   warmup();
+  {Decoder.Sample petrol=frame(1,780,470,0,0),lpg=frame(10,780,470,680,19000);
+  eq(PetrolModel.referenceLph(petrol),230*780*4*(2.35-0.3)/2000000.0);
+  eq(PetrolModel.referenceLph(frame(1,300,470,0,0)),230*300*4*(2.35-0.8)/2000000.0);
+  eq(PetrolModel.gasRate(lpg),19000);
+  eq(PetrolModel.gasRate(frame(10,2000,310,300,19000)),19000);
+  eq(FuelModel.lph(FuelModel.DEFAULT_COEFFICIENT,PetrolModel.gasRate(lpg)),19000.0*3600/(1395177*45));
+  eq(PetrolModel.gasRate(frame(10,780,470,680,0)),0);
+  McdStream stream=new McdStream();long session=stream.open();
+  String line="01 40 39 19 00 75 C0 C4 00 83 00 00 00 00 0F";
+  check(Double.isNaN(stream.petrol(petrol,1000)));
+  check(!stream.frame(session,line.replace("0F","0E"),1400,null));
+  check(stream.frame(session,line,1510,new SpeedMux.Sample(SpeedMux.GPS,"gps",30,1490)));
+  check(stream.export().contains("0 30.000 20 117"));
+  eq(stream.petrol(petrol,1600)*PetrolModel.PROFILE_FACTOR,FuelDiagnosticPlan.mcdRate(117));
+  check(Double.isNaN(stream.petrol(petrol,2900)));
+  check(stream.frame(session,line+" <DATA ERROR",3010,null));
+  check(Double.isNaN(stream.petrol(lpg,3100)));
+  check(Double.isNaN(stream.petrol(petrol,3200)));
+  check(stream.frame(session,line,3900,null));
+  check(Double.isNaN(stream.petrol(frame(1,3500,600,0,0),3910)));
+  stream.close(session);
+  check(!stream.frame(session,line,4100,null));
+  check(Double.isNaN(stream.petrol(petrol,4150)));
+  }
   double profile=PetrolModel.configuredMultiplier(1);
   eq(profile,Math.sqrt(333.5/300));
   eq(PetrolModel.configuredMultiplier(Double.NaN),profile);

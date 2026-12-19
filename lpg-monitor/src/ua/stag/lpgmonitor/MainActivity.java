@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.65",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.66",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -93,6 +93,12 @@ public final class MainActivity extends Activity {
   button(details,"Сохранить журнал STAG в Download (TXT)").setOnClickListener(v->exportJournal(false));
   button(details,"Поделиться журналом STAG (TXT)").setOnClickListener(v->exportJournal(true));
   label(details,"Бензин: MD319791 • 230 см³/мин при 3 бар • номинальная поправка давления +5,4% (оценка)",14);
+  CheckBox autoMcd=new CheckBox(this);
+  autoMcd.setText("Бензин по MCD в автоматическом режиме");
+  autoMcd.setChecked(prefs.getBoolean("mcd_auto",true));details.addView(autoMcd);
+  autoMcd.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("mcd_auto",on).apply());
+  label(details,"При доступной скорости GPS и свободном Vgate бензин рассчитывается по MCD. Резерв — STAG. Газ всегда по STAG 0x67. Для проверки скорости сравниваем байт 9 с GPS без записи координат. Сохрани журнал после остановки, до закрытия приложения.",14);
+  button(details,"Сохранить MCD и скорость GPS (TXT)").setOnClickListener(v->saveMcdSpeed());
   button(details,"Диагностика MCD · 15 625 бод").setOnClickListener(v->startMcdDiagnostic());
   button(details,"Настройка и адаптация РХХ (MUT-II)").setOnClickListener(v->showIscMenu());
   label(details,"Калибровка по заправке",22).setTextColor(GREEN);
@@ -149,7 +155,7 @@ public final class MainActivity extends Activity {
    String saved=prefs.getString("direct_mac","");
    if(BluetoothAdapter.checkBluetoothAddress(saved)){
     String name=prefs.getString("direct_name","");
-    new AlertDialog.Builder(this).setTitle("Резервный OBD").setMessage("Выбран: "+(name.isEmpty()?saved:name)+" ["+prefs.getString("direct_transport","BLE")+"]\nИспользуется только при устойчивом отсутствии скорости навигатора и GPS (проверка 5 с). Ноль км/ч — действительная скорость.").setNegativeButton("Отмена",null).setNeutralButton("Другой адаптер",(x,y)->openGateway(true)).setPositiveButton("Подключить",(x,y)->confirm(1,saved)).show();
+    new AlertDialog.Builder(this).setTitle("Подключение Vgate").setMessage("Выбран: "+(name.isEmpty()?saved:name)+" ["+prefs.getString("direct_transport","BLE")+"]\nПри свободном адаптере и доступном GPS можно читать MCD. При потере GPS приоритет получает скорость OBD. Навигатор сохраняет приоритет.").setNegativeButton("Отмена",null).setNeutralButton("Другой адаптер",(x,y)->openGateway(true)).setPositiveButton("Подключить",(x,y)->confirm(1,saved)).show();
    }else openGateway(true);
   }).show();
  }
@@ -264,13 +270,13 @@ public final class MainActivity extends Activity {
   }
   if(stag&&!fresh&&prefs.getLong("stag_at",0)>0)ss+=" • данные устарели";
   String os=obd?prefs.getString("obd_state","OBD подключение"):"OBD выключен";
-  status.setText(ss+"\n"+os+(speedFresh?" • "+fmt(speed)+" км/ч":"")+"\n"+meanLabel+" • газ "+fmt(periodDistance/1000)+" км / бензин "+fmt(petrolDistance/1000)+" км");
+  status.setText(ss+(fresh?" • "+prefs.getString("rate_source",""):"")+"\n"+os+(speedFresh?" • "+fmt(speed)+" км/ч":"")+"\n"+meanLabel+" • газ "+fmt(periodDistance/1000)+" км / бензин "+fmt(petrolDistance/1000)+" км");
   telemetry.setText("OBD: "+prefs.getString("elm_detail","ещё нет ответов ELM327")+"\n"+prefs.getString("stag_latest","Нет кадров")+"\nКадров: "+prefs.getInt("stag_frames",0)+" • учтено STAG: "+fmt(num("stag_seconds",0))+" с\nПропуски STAG: "+fmt(num("stag_gaps",0))+" с • неполное покрытие скорости: "+fmt(uncovered)+" с\nСредний за полный сеанс: "+(Double.isFinite(tripMean)?fmt(tripMean)+" л/100 км":"—")+"\nПробег GPS/навигатор/OBD: "+String.format(Locale.forLanguageTag("ru"),"%.3f",num("obd_m",0)/1000)+" км");
   double lastKm=num("fill_cal_km",0),lastLitres=num("fill_cal_litres",0);
   String last=lastKm>0&&lastLitres>0?"\nПоследняя калибровка: "+fmt(100*lastLitres/lastKm)+" л/100 км ("+fmt(lastKm)+" км / "+fmt(lastLitres)+" л)":"";
   calStatus.setText("Учтено газа после сброса: "+fmt(FuelTotals.gasLitres(num("fuel_total_gas",0),c))+" л"
    +"\nКоэффициент к штатному: ×"+String.format(Locale.ROOT,"%.3f",c/FuelModel.DEFAULT_COEFFICIENT)+last);
-  if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Резерв OBD: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}
+  if(gatewayLabel!=null){String address=prefs.getString("direct_mac",""),name=prefs.getString("direct_name","");gatewayLabel.setText("Vgate: "+(address.isEmpty()?"не выбран":(name.isEmpty()?address:name+" • "+address)+" ["+prefs.getString("direct_transport","BLE")+"]"));}
  }
  private void showIscMenu(){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
@@ -465,6 +471,25 @@ public final class MainActivity extends Activity {
     });
     if(progress.getWindow()!=null)progress.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);fuelDiagnostic.start();
    }).show();
+ }
+ private void saveMcdSpeed(){
+  if(exportingJournal){toast("Журнал уже сохраняется");return;}
+  exportingJournal=true;
+  new Thread(()->{
+   String result;
+   try{
+    String text=McdStream.shared.export();
+    if(text.isEmpty())result="Нет фоновых кадров MCD. Проверь GPS и подключение Vgate.";
+    else{
+     try(FileOutputStream out=openFileOutput("mcd-speed.txt",MODE_PRIVATE)){
+      out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+     }
+     result="Download/"+JournalExport.save(this,"mcd-speed.txt","MCD-speed").name;
+    }
+   }catch(Exception e){result="Ошибка записи MCD: "+e.getMessage();}
+   final String message=result;
+   runOnUiThread(()->{exportingJournal=false;if(!isFinishing()&&!isDestroyed())toast(message);});
+  },"MCD-export").start();
  }
  private boolean exportingJournal;
  private void exportJournal(boolean share){

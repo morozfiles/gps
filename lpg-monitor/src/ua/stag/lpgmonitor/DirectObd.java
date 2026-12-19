@@ -11,6 +11,43 @@ import java.nio.charset.StandardCharsets;
 final class DirectObd {
  private static final UUID SERVICE=UUID.fromString("000018f0-0000-1000-8000-00805f9b34fb"), TX=UUID.fromString("00002af1-0000-1000-8000-00805f9b34fb"), RX=UUID.fromString("00002af0-0000-1000-8000-00805f9b34fb"), CCC=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
  private FuelDiagnosticPlan diagnostic;
+ private long streamId,streamAt;
+ private SpeedMux.Sample gpsReference;
+ private String lastGood;
+ boolean streaming(){return streamId!=0;}
+ void gps(SpeedMux.Sample sample){gpsReference=sample;}
+ void startStream(String mac,String selectedTransport){
+  streamId=McdStream.shared.open();
+  startDiagnostic(mac,selectedTransport,new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD));
+  h.postDelayed(()->{if(!closed&&streaming()&&streamAt==0)fail("Нет потока MCD");},115000);
+ }
+ private void streamLines(){
+  int start=0;
+  for(int i=0;i<buffer.length();i++){
+   char ch=buffer.charAt(i);
+   if(ch!='\r'&&ch!='\n'&&ch!='>')continue;
+   String line=buffer.substring(start,i).trim();start=i+1;
+   long now=SystemClock.elapsedRealtime();
+   if(!line.isEmpty()&&McdStream.shared.frame(streamId,line,now,gpsReference)){
+    lastGood=line;streamAt=now;
+   }
+   if(ch=='>'){processReply(lastGood==null?"NO DATA":lastGood);return;}
+  }
+  if(start>0)buffer.delete(0,start);
+ }
+ private void releaseStream(){
+  if(!streaming())return;
+  McdStream.shared.close(streamId);streamId=0;
+  if(!closed&&"ATMA".equals(pending)){
+   // Interrupt ELM monitor before releasing Bluetooth to another owner.
+   try{
+    if(sppOut!=null){sppOut.write(13);sppOut.flush();}
+    else if(gatt!=null&&tx!=null)gatt.writeCharacteristic(tx,new byte[]{13},
+     (tx.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE)!=0?BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT:BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+   }catch(Exception ignored){}
+   pending=null;
+  }
+ }
  private ElmSpeedProtocol protocol;private String protocolKey;private long lastSent;
  private final Context ctx;private final Handler h;private BluetoothGatt gatt;private BluetoothGattCharacteristic tx,rx;
  private BluetoothSocket spp;private OutputStream sppOut;private ExecutorService sppWriter;private Thread sppReader;private String transport=ObdTransport.BLE;
@@ -20,7 +57,7 @@ final class DirectObd {
  boolean isClosed(){return closed;} long sampleTime(){return stamp;}
  String epoch(){return epoch;} double metres(){return metres;} long gaps(){return gaps;}
  double speed(){return !closed&&stamp>0&&SystemClock.elapsedRealtime()-stamp<=3500?speed:Double.NaN;}
- String state(){return diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)?diagnostic.prompt(SystemClock.elapsedRealtime()):state;}
+ String state(){if(streaming()&&"ATMA".equals(pending))return streamAt>0&&SystemClock.elapsedRealtime()-streamAt<=1250?"MCD подключён":"Ожидание MCD";return diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)?diagnostic.prompt(SystemClock.elapsedRealtime()):state;}
  boolean startDiagnostic(String mac,String selectedTransport,FuelDiagnosticPlan plan){diagnostic=plan;return start(mac,selectedTransport);}
  boolean start(String mac,String selectedTransport){
   try{
@@ -62,7 +99,7 @@ final class DirectObd {
  // then let the plan send only F3 and verify the flag before closing.
  void stopDiagnostic(String reason){if(diagnostic!=null&&diagnostic.actuator()){diagnostic.requestStop(reason);if(!closed&&pending==null)sendNext();}}
 
- void close(){if(diagnostic!=null&&diagnostic.actuator()&&!diagnostic.done())diagnostic.transportLost("Соединение закрыто до подтверждения");if(!closed&&diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)){diagnostic.accept(pending,buffer.toString()+"\nMONITOR_INTERRUPTED",SystemClock.elapsedRealtime(),"partial capture");}closed=true;pending=null;stamp=0;speed=Double.NaN;BluetoothSocket socket=spp;spp=null;sppOut=null;if(socket!=null)try{socket.close();}catch(IOException ignored){}if(sppWriter!=null){sppWriter.shutdownNow();sppWriter=null;}if(sppReader!=null){sppReader.interrupt();sppReader=null;}BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}}
+ void close(){releaseStream();if(diagnostic!=null&&diagnostic.actuator()&&!diagnostic.done())diagnostic.transportLost("Соединение закрыто до подтверждения");if(!closed&&diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)){diagnostic.accept(pending,buffer.toString()+"\nMONITOR_INTERRUPTED",SystemClock.elapsedRealtime(),"partial capture");}closed=true;pending=null;stamp=0;speed=Double.NaN;BluetoothSocket socket=spp;spp=null;sppOut=null;if(socket!=null)try{socket.close();}catch(IOException ignored){}if(sppWriter!=null){sppWriter.shutdownNow();sppWriter=null;}if(sppReader!=null){sppReader.interrupt();sppReader=null;}BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}}
  private boolean current(BluetoothGatt g){return !closed&&gatt==g;}
  private final BluetoothGattCallback callback=new BluetoothGattCallback(){
   @Override public void onConnectionStateChange(BluetoothGatt g,int status,int newState){h.post(()->{if(!current(g))return;if(status!=0||newState==BluetoothProfile.STATE_DISCONNECTED){fail("OBD отключён");return;}if(newState==BluetoothProfile.STATE_CONNECTED&&!g.discoverServices())fail("Не удалось прочитать службы BLE");});}
@@ -92,18 +129,19 @@ final class DirectObd {
    byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
    if(!write(bytes))return;
    boolean monitor=diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(cmd);
-   if(monitor)diagnostic.beginCapture();
+   if(monitor){diagnostic.beginCapture();streamAt=0;lastGood=null;}
    h.postDelayed(new Runnable(){public void run(){
     if(closed||pending==null||requestId!=id)return;
     if(!monitor){processReply("TIMEOUT");return;}
-    long left=diagnostic.remaining(SystemClock.elapsedRealtime(),lastSent);
+    long now=SystemClock.elapsedRealtime();
+    long left=streaming()&&streamAt>0?streamAt+3500-now:diagnostic.remaining(now,lastSent);
     if(left>0){h.postDelayed(this,left);return;}
     // ELM monitor mode is stopped by one CR, not an ECU request.
     if(!write(new byte[]{13}))return;
     h.postDelayed(()->{
      if(!closed&&pending!=null&&requestId==id)processReply(buffer.toString()+"\nMONITOR_STOP_TIMEOUT");
     },2500);
-   }},monitor?20000:ElmSpeedProtocol.COMMAND_TIMEOUT);
+   }},monitor?(streaming()?3500:20000):ElmSpeedProtocol.COMMAND_TIMEOUT);
   }catch(Exception e){fail("Ошибка запроса OBD");}
  }
  private boolean write(byte[] bytes){
@@ -120,6 +158,7 @@ final class DirectObd {
  private void feed(byte[] data){
   if(closed||pending==null)return;buffer.append(new String(data,StandardCharsets.US_ASCII).replace("\u0000",""));
   if(buffer.length()>(diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)?65536:4096)){fail("Переполнение ответа OBD");return;}
+  if(streaming()&&"ATMA".equals(pending)){streamLines();return;}
   if(diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending))diagnostic.sample(buffer,SystemClock.elapsedRealtime(),stagSample(ctx.getSharedPreferences("lpg",0)));
   int end=buffer.indexOf(">");if(end<0)return;
   processReply(buffer.substring(0,end));

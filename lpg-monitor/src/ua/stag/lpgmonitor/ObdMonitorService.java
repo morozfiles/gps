@@ -84,7 +84,11 @@ public final class ObdMonitorService extends Service {
    }
   },"LPG-nav-status").start();
  }
- private void closeDirect(){if(direct!=null){direct.close();direct=null;gate.attempted(SystemClock.elapsedRealtime());}}
+ private long nextMcd;
+ private void closeDirect(){if(direct!=null){
+  boolean stream=direct.streaming();direct.close();direct=null;
+  if(!stream)gate.attempted(SystemClock.elapsedRealtime());
+ }}
  private final Runnable poll=new Runnable(){public void run(){
   if(!running)return;
   if(diagnosticLease){closeDirect();diagnosticReleased=true;}
@@ -105,7 +109,7 @@ public final class ObdMonitorService extends Service {
   String state="Нет достоверной скорости";
   // Release our GATT before asking the running navigator for its first sample.
   // An unknown state is not permission to take the adapter.
-  if(nav!=SpeedMux.INACTIVE||gpsGood)closeDirect();
+  if(nav!=SpeedMux.INACTIVE)closeDirect();
   if(nav!=SpeedMux.INACTIVE){
    try(Cursor c=getContentResolver().query(URI,null,null,null,null)){
     if(c!=null&&c.moveToFirst()){
@@ -121,9 +125,26 @@ public final class ObdMonitorService extends Service {
   nav=now-navChecked<=2500&&navChecked>0?navState:SpeedMux.UNKNOWN;
   gpsGood=g!=null&&g.valid(now);
   if(nav==SpeedMux.INACTIVE)n=null;
+  SharedPreferences config=getSharedPreferences("lpg",0);
+  String address=config.getString("direct_mac",directAddress==null?"":directAddress);
+  String transport=ObdTransport.normalize(config.getString("direct_transport","BLE"));
+  if(!address.equals(directAddress)||!transport.equals(directTransport)){
+   closeDirect();directAddress=address;directTransport=transport;nextMcd=0;
+  }
+  boolean wantMcd=gpsGood&&nav==SpeedMux.INACTIVE&&!diagnosticLease&&config.getBoolean("mcd_auto",true)&&!address.isEmpty();
+  if(direct!=null&&direct.isClosed()&&gpsGood){lastDirectState=direct.state();direct=null;nextMcd=now+12000;}
+  if(direct!=null&&(direct.streaming()!=wantMcd||nav!=SpeedMux.INACTIVE||diagnosticLease))closeDirect();
   boolean fallbackReady=gate.observe(now,g,n,nav);
   if(n!=null&&n.valid(now)){closeDirect();state="OBD нашего навигатора • приоритет";}
-  else if(gpsGood){closeDirect();state=(nav==SpeedMux.ACTIVE?"GPS • ожидаем скорость навигатора":"GPS / GNSS")+" • Vgate свободен";}
+  else if(wantMcd){
+   if(direct==null&&now>=nextMcd&&!diagnosticLease){
+    direct=new DirectObd(ObdMonitorService.this,worker);
+    direct.startStream(address,transport);
+   }
+   if(direct!=null)direct.gps(g);
+   state="GPS • "+(direct==null?"Повтор MCD • "+lastDirectState:direct.state());
+  }
+  else if(gpsGood){closeDirect();state=diagnosticLease?"GPS • диагностика":(nav==SpeedMux.ACTIVE?"GPS • ожидаем скорость навигатора":"GPS / GNSS")+" • Vgate свободен";}
   else if(!SpeedMux.mayOpenObd(now,g,n,nav)){
    closeDirect();state=nav==SpeedMux.ACTIVE?"Навигатор работает • Vgate освобождён, ожидаем скорость":"Проверяем состояние навигатора • OBD не перехватываем";
   }else if(!fallbackReady){
@@ -155,7 +176,7 @@ public final class ObdMonitorService extends Service {
   Intent stop=new Intent(this,ObdMonitorService.class).setAction("STOP");
   PendingIntent pi=PendingIntent.getService(this,1,stop,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   PendingIntent po=PendingIntent.getActivity(this,2,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-  Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("LPG • скорость и пробег").setContentText("Навигатор → GPS → Vgate").setContentIntent(po).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",pi).build()).build();
+  Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("LPG • скорость и пробег").setContentText("Скорость и данные Vgate").setContentIntent(po).setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",pi).build()).build();
   boolean permission=checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
   if(i!=null&&i.getBooleanExtra("boot",false))permission=permission&&checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)==PackageManager.PERMISSION_GRANTED;
   p.edit().remove("obd_at").remove("obd_speed").putInt("speed_source",0).commit();

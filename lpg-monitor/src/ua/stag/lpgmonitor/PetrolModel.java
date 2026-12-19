@@ -7,12 +7,12 @@ package ua.stag.lpgmonitor;
  * Keep historical reference litres at 300 kPa; apply profile once on read.
  * One injection per 720 degrees,
  * raw pulse scale 0.005 ms/tick (not yet independently verified), dead time
- * 0.8 ms. User calibration scales both instantaneous and accumulated values.
+ * 0.30 ms near 14 V, provisional. Retain 0.8 ms when cranking. User calibration scales both instantaneous and accumulated values.
  * Unknown warm-up modes can be inferred only from consistent petrol-only
  * injector evidence; mixed-fuel enrichment is unmeasured.
  */
 final class PetrolModel {
- static final double FLOW_CC_MIN=230.0,PULSE_MS=0.005,DEAD_MS=0.8;
+ static final double FLOW_CC_MIN=230.0,PULSE_MS=0.005,DEAD_MS=0.30;
  static final double RATED_KPA=300.0,NOMINAL_KPA=333.5;
  static final double PROFILE_FACTOR=Math.sqrt(NOMINAL_KPA/RATED_KPA);
  static double multiplier(double k){return Double.isFinite(k)&&k>=0.1&&k<=10?k:1.0;}
@@ -29,7 +29,7 @@ final class PetrolModel {
   for(long pulse:s.petrol){
    double ms=pulse*PULSE_MS;
    if(ms>100)return 0;
-   if(ms>DEAD_MS)injecting=true;
+   if(ms>0.8)injecting=true;
   }
   return injecting?1:0;
  }
@@ -42,7 +42,7 @@ final class PetrolModel {
   for(long pulse:s.petrol){
    double ms=pulse*PULSE_MS;
    if(ms>100)return Double.NaN;
-   sumMs+=Math.max(0,ms-DEAD_MS);
+   sumMs+=Math.max(0,ms-(s.rpm<500?0.8:DEAD_MS));
   }
   // cc/min * (rpm/2 injections/min * open ms / 60000 ms/min)
   // * 60 min/h / 1000 cc/L, summed for all four cylinders.
