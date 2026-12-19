@@ -11,13 +11,14 @@ final class FuelDiagnostic {
  private final Context ctx;private final String mac,transport,searchMode;
  private final Progress progress;private final Finished finished;
  private volatile boolean cancelled;
+ private volatile FuelDiagnosticPlan currentPlan;
  FuelDiagnostic(Context context,String mac,String transport,Progress progress,Finished finished){
   this(context,mac,transport,null,progress,finished);
  }
  FuelDiagnostic(Context context,String mac,String transport,String searchMode,Progress progress,Finished finished){
   ctx=context.getApplicationContext();this.mac=mac;this.transport=transport;this.searchMode=searchMode;this.progress=progress;this.finished=finished;
  }
- void cancel(){cancelled=true;}
+ void cancel(){cancelled=true;FuelDiagnosticPlan p=currentPlan;if(p!=null)p.requestStop("Завершение пользователем");}
  void start(){new Thread(this::run,"LPG-fuel-diagnostic").start();}
  // Same read-only navigator ownership check as speed service. Fail closed.
  private boolean navigatorInactive(){
@@ -36,7 +37,7 @@ final class FuelDiagnostic {
   }catch(Exception e){return false;}finally{if(p!=null&&p.isAlive())p.destroyForcibly();}
  }
  private void run(){
-  HandlerThread ht=null;Handler h=null;DirectObd[] direct={null};FuelDiagnosticPlan plan=new FuelDiagnosticPlan(searchMode);String error="";JournalExport.Saved saved=null;
+  HandlerThread ht=null;Handler h=null;DirectObd[] direct={null};FuelDiagnosticPlan plan=new FuelDiagnosticPlan(searchMode);currentPlan=plan;String error="";JournalExport.Saved saved=null;
   try{
    long until=SystemClock.elapsedRealtime()+12000;
    while(ObdMonitorService.active&&!ObdMonitorService.diagnosticReleased&&!cancelled&&SystemClock.elapsedRealtime()<until)Thread.sleep(100);
@@ -47,7 +48,7 @@ final class FuelDiagnostic {
    CountDownLatch opened=new CountDownLatch(1);
    h.post(()->{try{direct[0]=new DirectObd(ctx,new Handler(Looper.myLooper()));direct[0].startDiagnostic(mac,transport,plan);}finally{opened.countDown();}});
    if(!opened.await(5,TimeUnit.SECONDS))throw new IOException("Не удалось запустить Vgate");
-   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:plan.mcd()?90000:plan.isc()?720000:540000),nextCheck=0;
+   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:plan.mcd()?90000:plan.actuator()?240000:plan.isc()?720000:540000),nextCheck=0;
    while(!cancelled&&SystemClock.elapsedRealtime()<deadline){
     final String[] state={""};final boolean[] closed={false};CountDownLatch snapshot=new CountDownLatch(1);
     h.post(()->{try{state[0]=direct[0].state();closed[0]=direct[0].isClosed();}finally{snapshot.countDown();}});
@@ -65,8 +66,29 @@ final class FuelDiagnostic {
    else if(!plan.done()&&error.isEmpty())error="Истекло время диагностики";
   }catch(Exception e){error=e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
   finally{
+   if(h!=null&&plan.actuator()){
+    String reason=error.isEmpty()?"Завершение диагностики":error;
+    // On cancellation, deadline, sleep or navigation conflict, release first
+    // on the same serialized transport; never start a second SAS request.
+    plan.requestStop(reason);
+    final Handler finishHandler=h;
+    h.post(()->{if(direct[0]!=null)direct[0].stopDiagnostic(reason);});
+    long stopDeadline=SystemClock.elapsedRealtime()+18000;
+    try{
+     while(SystemClock.elapsedRealtime()<stopDeadline){
+      CountDownLatch snap=new CountDownLatch(1);boolean[] closedState={false};
+      finishHandler.post(()->{try{closedState[0]=direct[0]==null||direct[0].isClosed();}finally{snap.countDown();}});
+      if(!snap.await(1000,TimeUnit.MILLISECONDS)||closedState[0])break;
+      progress.update("Освобождение РХХ — дождись подтверждения; если связь пропала, заглуши двигатель");
+      Thread.sleep(200);
+     }
+    }catch(InterruptedException ignored){}
+   }
    if(h!=null){CountDownLatch closed=new CountDownLatch(1);h.post(()->{try{if(direct[0]!=null)direct[0].close();}finally{closed.countDown();}});try{closed.await(5,TimeUnit.SECONDS);}catch(InterruptedException ignored){}}
    if(ht!=null){ht.quitSafely();try{ht.join(2000);}catch(InterruptedException ignored){}}
+   if(plan.actuator()&&plan.releasePending()){
+    error+=(error.isEmpty()?"":"; ")+"ОСВОБОЖДЕНИЕ РХХ НЕ ПОДТВЕРЖДЕНО. Заглуши двигатель, выключи зажигание, не продолжай движение.";
+   }else if(plan.actuator()&&!plan.failure().isEmpty()&&error.isEmpty())error=plan.failure();
    ObdMonitorService.releaseDiagnostic();
    try(FileOutputStream out=ctx.openFileOutput("fuel-diagnostic.txt",Context.MODE_PRIVATE)){
     out.write((plan.report()+"\nRESULT="+error+"\n").getBytes(StandardCharsets.UTF_8));

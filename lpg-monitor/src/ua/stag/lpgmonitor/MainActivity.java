@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
   label(details,"Бензин: MD319791 • 230 см³/мин при 3 бар • номинальная поправка давления +5,4% (оценка)",14);
   button(details,"Диагностика расхода бензина (OBD + MUT)").setOnClickListener(v->startFuelDiagnostic());
   button(details,"Поиск заводского расхода (MUT-II)").setOnClickListener(v->chooseFactoryFuelSearch());
-  button(details,"Калибровка РХХ (MUT-II)").setOnClickListener(v->showIscMenu());
+  button(details,"Настройка и адаптация РХХ (MUT-II)").setOnClickListener(v->showIscMenu());
   label(details,"Калибровка по заправке",22).setTextColor(GREEN);
   label(details,"Заправь газ до полного, сбрось средний расход синей кнопкой. При следующей заправке до полного введи пробег только на газу и количество заправленных литров. Желательно проехать не менее 100 км. Не сбрасывай счётчики перед калибровкой.",15);
   km=number(details,"Пробег на газу, км");
@@ -104,7 +104,7 @@ public final class MainActivity extends Activity {
   button(details,"Рассчитать и калибровать расход газа").setOnClickListener(v->calibrateFill());
   refresh();
  }
- @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);KloPrices.refresh(prefs);restoreRequested();}
+ @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);KloPrices.refresh(prefs);restoreRequested();if(fuelDiagnostic==null&&prefs.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false))showIscRecovery();}
  @Override protected void onStop(){if(fuelDiagnostic!=null)fuelDiagnostic.cancel();visible=false;ui.removeCallbacks(refreshTask);if(obdPicker!=null){obdPicker.close();obdPicker=null;}super.onStop();}
  private void openGateway(boolean start){
   if(ObdMonitorService.active||StagMonitorService.active){toast("Сначала отключите всё");return;}
@@ -275,23 +275,32 @@ public final class MainActivity extends Activity {
  }
  private void showIscMenu(){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
-  final String[] options={"Проверка положения • зажигание включено (30 с)","Проверка прогретого ХХ (2 мин)","Обучение ХХ после сброса (10 мин)","Проверка реакции на нагрузку (1,5 мин)","Как сбросить и обучить РХХ • инструкция"};
-  new AlertDialog.Builder(this).setTitle("Калибровка РХХ • Space Star 4G18")
+  final String[] options={"Сервисный режим РХХ (SAS) • тест №30","Проверка положения • зажигание включено (30 с)","Проверка прогретого ХХ (2 мин)","Обучение ХХ после сброса (10 мин)","Проверка реакции на нагрузку (1,5 мин)","Пошаговая инструкция • регулировка и адаптация"};
+  new AlertDialog.Builder(this).setTitle("Настройка РХХ • Space Star 4G18")
    .setItems(options,(d,i)->{
-    if(i==4){showIscGuide();return;}
-    String[] modes={IscDiagnosticPlan.KEY,IscDiagnosticPlan.IDLE,IscDiagnosticPlan.LEARN,IscDiagnosticPlan.LOAD};
+    if(i==5){showIscGuide();return;}
+    String[] modes={IscActuatorPlan.MODE,IscDiagnosticPlan.KEY,IscDiagnosticPlan.IDLE,IscDiagnosticPlan.LEARN,IscDiagnosticPlan.LOAD};
     startFuelDiagnostic(modes[i]);
    }).setNegativeButton("Закрыть",null).show();
  }
+ private boolean isIscMode(String mode){return IscActuatorPlan.MODE.equals(mode)||IscDiagnosticPlan.supports(mode);}
+ private void showIscRecovery(){
+  new AlertDialog.Builder(this).setTitle("Внимание: выход из режима SAS не подтверждён")
+   .setMessage("Прежний сеанс мог оставить РХХ зафиксированным. Не трогай регулировочный винт и не продолжай движение. Заглуши двигатель, полностью выключи зажигание и дождись отключения ЭБУ. Только после этого подтверди, что двигатель и зажигание были выключены. При сомнениях оставь предупреждение.")
+   .setNegativeButton("Пока не выключал",null).setPositiveButton("Двигатель и зажигание выключены",(d,w)->{
+    if(prefs.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,false).commit())toast("Подтверждение выключения записано");else toast("Не удалось сохранить подтверждение");
+   }).show();
+ }
  private void showIscGuide(){
-  new AlertDialog.Builder(this).setTitle("Штатная процедура РХХ")
-   .setMessage("ЭБУ MR578041 (анализ ROM 88460011): ЭБУ сам ищет опору шагового двигателя и обучает холостой ход. A016 — программное положение, A025 — цель, A022 — флаги, A008/A00A — старшие байты двух адаптаций.\n\n"
-    +"1. Сначала проверь прогретый холостой ход без нагрузки: ОЖ 80–95 °C, P, ручник, бензин. Норма оборотов 750±100. Не трогай винты дросселя без подтверждённой необходимости.\n\n"
-    +"2. Если нужен сброс после ремонта или нестабильного ХХ, руководство Space Star MPI предусматривает отключение минусовой клеммы АКБ не менее 10 секунд, только с выключенным зажиганием, заглушенным мотором и согласно правилам обслуживания автомобиля. Могут сброситься и другие адаптации/настройки; сначала сохрани необходимые данные. Приложение само сброс не выполняет.\n\n"
-    +"3. После восстановления питания включи зажигание. Можно проверить положение РХХ. Короткий поиск опоры может закончиться до соединения Vgate. Затем запусти мотор, прогрей до 80–95 °C, переключись на бензин, выключи кондиционер, свет и прочие нагрузки (не отключай штатный вентилятор охлаждения).\n\n"
-    +"4. На открытом воздухе запусти «Обучение ХХ после сброса (10 мин)». Не нажимай педаль газа. ЭБУ обучается сам; приложение наблюдает и сохраняет журнал.\n\n"
-    +"5. Сравни ХХ до/после и проверь реакцию на нагрузку.\n\n"
-    +"Сервисный Actuator Test №30 штатного MUT-II служит для механической регулировки базового ХХ, а не сброса адаптаций. Его точная команда и безопасное освобождение через Vgate для этого ЭБУ ещё не подтверждены, поэтому принудительное управление не реализовано.")
+  new AlertDialog.Builder(this).setTitle("Регулировка базового холостого хода (SAS)")
+   .setMessage("Space Star 4G18 MPI, MR578041. Руководство Mitsubishi: разделы 00-19, 13B-78, 11B-11. Базовые обороты в тесте №30: 750 ± 50 об/мин. После выхода обычный ХХ: 750 ± 100.\n\n"
+    +"1. Сначала убедись, что РХХ, свечи, форсунки, компрессия, дроссель и отсутствие подсоса воздуха в порядке. Заводской SAS не нужно трогать без причины.\n\n"
+    +"2. На открытом воздухе прогрей двигатель до 80–90 °C. Селектор строго P, ручник, машина неподвижна, бензин. Выключи A/C, печку, фары, обогревы и другие нагрузки; дождись естественной остановки вентилятора охлаждения, НЕ отключай его. Закрой другие OBD-программы, оставь STAG подключённым.\n\n"
+    +"3. Запусти «Сервисный режим РХХ (SAS)». Программа проверяет ID ЭБУ и условия, отправляет A0C3 только после проверки. Дождись надписи «ФИКСАЦИЯ ПОДТВЕРЖДЕНА» (флаг A022 0x04 и текущие/целевые шаги совпали). Если связи нет или режим не подтверждён, винт не трогай.\n\n"
+    +"4. Смотри точные обороты OBD. Если они 700–800, ничего не регулируй. При необходимости подстрой только воздушный винт SAS (байпас), НЕ заводской упор заслонки Fixed SAS и не датчик TPS. Не нажимай газ. Если двигатель глохнет, обороты резко растут или включился вентилятор — останови тест; если опасно, сразу выключи зажигание.\n\n"
+    +"5. Нажми «Завершить / освободить РХХ»; максимум 120 сек, затем автоотмена. Программа отправляет A0F3 и проверяет исчезновение флага. Если освобождение не подтверждено — заглуши двигатель, выключи зажигание, не езди.\n\n"
+    +"6. После подтверждения выхода выключи зажигание, затем запусти и прогрей мотор на бензине. Оставь на ХХ без нагрузки около 10 минут (пункт «Обучение ХХ»). Если аккумулятор уже отключался при ремонте, после прогрева также выполни 10 минут ХХ на бензине, P, без нагрузки. Специально отключать питание для регулировки не нужно. Приложение считает время и наблюдает параметры, а обучение выполняет сам ЭБУ. После этого проверь ХХ и реакцию на нагрузку.\n\n"
+    +"Принудительная команда и отмена найдены в ROM 88460011, совместимость твоего Vgate/старой ROM проверяется на автомобиле. Первый сеанс — только проверка без вращения винта: сохрани журнал. F3 освобождает исполнительные тесты, не является сбросом адаптаций РХХ.")
    .setPositiveButton("Понятно",(d,w)->showIscMenu()).setNegativeButton("Закрыть",null).show();
  }
  private void chooseFactoryFuelSearch(){
@@ -304,6 +313,7 @@ public final class MainActivity extends Activity {
  private void startFuelDiagnostic(){startFuelDiagnostic(null);}
  private void startFuelDiagnostic(String searchMode){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
+  if(IscActuatorPlan.MODE.equals(searchMode)&&prefs.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false)){showIscRecovery();return;}
   String mac=prefs.getString("direct_mac","");
   if(mac.isEmpty()){toast("Сначала выбери Vgate в настройках");return;}
   if(checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
@@ -312,6 +322,10 @@ public final class MainActivity extends Activity {
   }
   String message;
   if(searchMode==null)message="На стоянке, селектор P/N, ручник. Закрой навигатор полностью и другие OBD-программы. Двигатель прогрет, переключён на бензин; STAG оставь подключённым. Проверка OBD-II и расширенного MUT-II A0 только читает данные. Сначала оставь двигатель на холостом ходу; если проверка дойдёт до MUT-II A0, можно ненадолго плавно поднять обороты до 1500–2000 и снова отпустить педаль. Расход и коэффициенты не изменяются. Результат сохраняется в Download автоматически.";
+  else if(IscActuatorPlan.MODE.equals(searchMode)){
+   message="ТЕСТ №30 — только на открытом воздухе. Селектор P, ручник; двигатель на БЕНЗИНЕ, ОЖ 80–90 °C. Не трогай газ. Кондиционер, свет, обогревы и печка выключены. Дождись естественной остановки вентилятора охлаждения, не отключай его. STAG подключён; навигатор и другие программы OBD закрыты.\n\n"
+    +"Начнётся проверка ID и условий, затем A0C3 (фиксация). Первый сеанс — только наблюдение, винт не трогай, сохрани журнал. После проверки совместимости регулируй только воздушный SAS при подтверждённой фиксации; 750±50 об/мин. Не трогай винт если норма. Не начинай движение и не оставляй машину. Выход A0F3 по кнопке или через 120 секунд. Если связь потеряна/выход не подтверждён — немедленно заглуши двигатель и полностью выключи зажигание. Согласен, что все условия соблюдены?";
+  }
   else if(IscDiagnosticPlan.supports(searchMode)){
    String action=IscDiagnosticPlan.KEY.equals(searchMode)?"Включи зажигание, двигатель НЕ запускай.":IscDiagnosticPlan.LEARN.equals(searchMode)?"После выполненного при необходимости сброса адаптаций прогрей мотор. 10 минут не нажимай газ.":IscDiagnosticPlan.LOAD.equals(searchMode)?"Прогрей мотор; сначала выключи дополнительную нагрузку. Включи и выключи её по подсказкам.":"Прогрей мотор до 80–95 °C; не нажимай газ.";
    message="На открытом воздухе, автомобиль неподвижен, P, ручник. Закрой навигатор и другие OBD-программы. "+action+" Для работающего двигателя: только бензин, без нагрузки (кроме теста нагрузки). Сохранится журнал MUT. Только чтение; приложение не сбрасывает адаптации и не управляет РХХ.";
@@ -322,20 +336,23 @@ public final class MainActivity extends Activity {
    String mode=FuelDiagnosticPlan.ENGINE_OFF.equals(searchMode)?"Включи зажигание, НЕ запускай двигатель.":FuelDiagnosticPlan.PETROL_IDLE.equals(searchMode)?"Прогретый двигатель работает на бензине на холостом ходу. Не нажимай газ.":"Прогретый двигатель на бензине, холостой ход. Включи кондиционер (если доступен) или обогрев заднего стекла; не нажимай газ.";
    message="На открытом воздухе, автомобиль неподвижен, селектор P, ручник. Закрой навигатор полностью и другие OBD-программы. "+mode+" Оставь STAG включённым. Не меняй режим до конца проверки (обычно несколько минут). Два прохода по 191 адресу MUT A0; только чтение. Результат сохраняется в Download, даже если остановить проверку. Расход не меняется.";
   }
-  new AlertDialog.Builder(this).setTitle(IscDiagnosticPlan.supports(searchMode)?"Калибровка РХХ":searchMode==null?"Диагностика бензина":"Поиск заводского расхода")
+  new AlertDialog.Builder(this).setTitle(isIscMode(searchMode)?"Калибровка РХХ":searchMode==null?"Диагностика бензина":"Поиск заводского расхода")
    .setMessage(message)
    .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,w)->{
     if(!ObdMonitorService.reserveDiagnostic()){toast("Vgate уже зарезервирован диагностикой");return;}
-    ProgressDialog progress=new ProgressDialog(this);progress.setTitle(IscDiagnosticPlan.supports(searchMode)?"РХХ — MUT-II":searchMode==null?"OBD-II + Mitsubishi MUT":"Поиск расхода ЭБУ — MUT");
+    ProgressDialog progress=new ProgressDialog(this);progress.setTitle(isIscMode(searchMode)?"РХХ — MUT-II":searchMode==null?"OBD-II + Mitsubishi MUT":"Поиск расхода ЭБУ — MUT");
     progress.setMessage("Подготовка Vgate");progress.setIndeterminate(true);
     progress.setCancelable(false);
-    progress.setButton(DialogInterface.BUTTON_NEGATIVE,"Остановить",(x,y)->{if(fuelDiagnostic!=null)fuelDiagnostic.cancel();});
+    progress.setButton(DialogInterface.BUTTON_NEGATIVE,IscActuatorPlan.MODE.equals(searchMode)?"Завершить / освободить РХХ":"Остановить",(DialogInterface.OnClickListener)null);
     fuelDiagnostic=new FuelDiagnostic(this,mac,prefs.getString("direct_transport","BLE"),searchMode,
       state->runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()&&progress.isShowing())progress.setMessage(state);}),
       (saved,error,summary)->runOnUiThread(()->{
        fuelDiagnostic=null;if(progress.isShowing())progress.dismiss();
        if(isFinishing()||isDestroyed())return;
-       if(saved==null){toast(error);return;}
+       if(saved==null){
+        if(IscActuatorPlan.MODE.equals(searchMode)&&prefs.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false))showIscRecovery();
+        else toast(error);return;
+       }
        new AlertDialog.Builder(this).setTitle("Журнал диагностики")
         .setMessage((error.isEmpty()?"Проверка завершена":error)+(summary.isEmpty()?"":"\n\n"+summary)+"\nDownload/"+saved.name)
         .setNegativeButton("Закрыть",null).setPositiveButton("Поделиться",(x,y)->{
@@ -345,7 +362,11 @@ public final class MainActivity extends Activity {
          try{startActivity(Intent.createChooser(send,"Отправить диагностику"));}catch(Exception ex){toast("Файл в Download");}
         }).show();
       }));
-    progress.show();if(progress.getWindow()!=null)progress.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);fuelDiagnostic.start();
+    progress.show();
+    progress.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v->{
+     if(fuelDiagnostic!=null){fuelDiagnostic.cancel();v.setEnabled(false);progress.setMessage(IscActuatorPlan.MODE.equals(searchMode)?"Освобождение РХХ — дождись подтверждения":"Остановка…");}
+    });
+    if(progress.getWindow()!=null)progress.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);fuelDiagnostic.start();
    }).show();
  }
  private boolean exportingJournal;

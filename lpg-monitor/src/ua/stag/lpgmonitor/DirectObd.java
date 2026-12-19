@@ -57,8 +57,12 @@ final class DirectObd {
   h.postDelayed(()->{if(!closed&&spp==socket&&diagnostic==null&&!receivedSpeed)fail("Тайм-аут поиска скорости: "+protocol.detail);},180000);
   return true;
  }
- private boolean fail(String reason){close();state=reason;return false;}
- void close(){if(!closed&&diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)){diagnostic.accept(pending,buffer.toString()+"\nMONITOR_INTERRUPTED",SystemClock.elapsedRealtime(),"partial capture");}closed=true;pending=null;stamp=0;speed=Double.NaN;BluetoothSocket socket=spp;spp=null;sppOut=null;if(socket!=null)try{socket.close();}catch(IOException ignored){}if(sppWriter!=null){sppWriter.shutdownNow();sppWriter=null;}if(sppReader!=null){sppReader.interrupt();sppReader=null;}BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}}
+ private boolean fail(String reason){if(diagnostic!=null)diagnostic.transportLost(reason);close();state=reason;return false;}
+ // Graceful stop for forced ISC mode: wait for the current ELM prompt,
+ // then let the plan send only F3 and verify the flag before closing.
+ void stopDiagnostic(String reason){if(diagnostic!=null&&diagnostic.actuator()){diagnostic.requestStop(reason);if(!closed&&pending==null)sendNext();}}
+
+ void close(){if(diagnostic!=null&&diagnostic.actuator()&&!diagnostic.done())diagnostic.transportLost("Соединение закрыто до подтверждения");if(!closed&&diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)){diagnostic.accept(pending,buffer.toString()+"\nMONITOR_INTERRUPTED",SystemClock.elapsedRealtime(),"partial capture");}closed=true;pending=null;stamp=0;speed=Double.NaN;BluetoothSocket socket=spp;spp=null;sppOut=null;if(socket!=null)try{socket.close();}catch(IOException ignored){}if(sppWriter!=null){sppWriter.shutdownNow();sppWriter=null;}if(sppReader!=null){sppReader.interrupt();sppReader=null;}BluetoothGatt g=gatt;gatt=null;if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}}
  private boolean current(BluetoothGatt g){return !closed&&gatt==g;}
  private final BluetoothGattCallback callback=new BluetoothGattCallback(){
   @Override public void onConnectionStateChange(BluetoothGatt g,int status,int newState){h.post(()->{if(!current(g))return;if(status!=0||newState==BluetoothProfile.STATE_DISCONNECTED){fail("OBD отключён");return;}if(newState==BluetoothProfile.STATE_CONNECTED&&!g.discoverServices())fail("Не удалось прочитать службы BLE");});}
@@ -71,7 +75,24 @@ final class DirectObd {
  private static boolean canNotify(BluetoothGattCharacteristic c){return c!=null&&(c.getProperties()&(BluetoothGattCharacteristic.PROPERTY_NOTIFY|BluetoothGattCharacteristic.PROPERTY_INDICATE))!=0;}
  private void sendNext(){
   if(closed||pending!=null)return;
-  try{String cmd=diagnostic==null?protocol.command():diagnostic.command();if(cmd==null){if(diagnostic!=null){close();state="Диагностика завершена";}else fail(protocol.detail);return;}pending=cmd;lastSent=SystemClock.elapsedRealtime();state="Vgate "+transport+" • "+(diagnostic==null?protocol.label():diagnostic.stage())+" • "+cmd;final long id=++requestId;buffer.setLength(0);byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
+  try{String cmd=diagnostic==null?protocol.command():diagnostic.command();if(cmd==null){if(diagnostic!=null){close();state="Диагностика завершена";}else fail(protocol.detail);return;}pending=cmd;lastSent=SystemClock.elapsedRealtime();state="Vgate "+transport+" • "+(diagnostic==null?protocol.label():diagnostic.stage())+" • "+cmd;final long id=++requestId;buffer.setLength(0);
+   if(diagnostic!=null&&diagnostic.actuator()){
+    // Persist a fail-safe warning BEFORE the activating bytes reach the adapter.
+    if(IscActuatorPlan.ENTER.equals(cmd)){
+     android.content.SharedPreferences p=ctx.getSharedPreferences("lpg",0);
+     if(!p.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,true).commit()){fail("Не удалось записать защитный флаг; C3 не отправлен");return;}
+     // Recheck the stop request and age of the petrol sample immediately before activation.
+     long at=p.getLong("stag_at",0),now=SystemClock.elapsedRealtime();
+     if(at<=0||now-at<0||now-at>3000||!p.getString("stag_latest","").startsWith("БЕНЗИН •"))
+      diagnostic.requestStop("Бензиновый режим STAG не подтверждён перед C3");
+     if(!cmd.equals(diagnostic.command())){
+      p.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,false).commit();
+      pending=null;sendNext();return;
+     }
+    }
+    diagnostic.beforeSend(cmd,lastSent);
+   }
+   byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
    if(!write(bytes))return;
    boolean monitor=diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(cmd);
    h.postDelayed(()->{
@@ -114,6 +135,7 @@ final class DirectObd {
     "STAG no fresh sample";
    stag+=" petrol_profile=MD319791 petrol_factor="+PetrolModel.configuredMultiplier(Double.longBitsToDouble(p.getLong("petrol_factor",Double.doubleToLongBits(1))));
    diagnostic.accept(cmd,reply,now,stag);
+   if(diagnostic.releaseVerified())p.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,false).commit();
    if("TIMEOUT".equals(reply)){fail("Нет приглашения ELM; диагностика прервана");return;}
    long delay=diagnostic.nextDelayMillis();
    if(delay>150)state="Vgate "+transport+" • "+diagnostic.stage()+" • ожидание";
