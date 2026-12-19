@@ -44,6 +44,24 @@ public final class FuelDiagnosticPlanTest{
  }
  static void testMcd(){
   {
+   FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD_LIVE);
+   check(p.mcd()&&p.live()&&!p.guided());
+   check(FuelDiagnosticPlan.mcdRate(0)==0&&Double.isNaN(FuelDiagnosticPlan.mcdRate(65535)));
+   check(FuelDiagnosticPlan.rateText(115).equals("0.78"));
+   p.beginCapture();
+   String row="01 40 37 1A 00 6B C1 C4 00 8C 00 00 00 00 0E <DATA ERROR\r";
+   StringBuilder b=new StringBuilder(row);
+   p.sample(b,500,"STAG age=50ms БЕНЗИН • 810 об/мин");
+   check(p.prompt(501).contains("Бензин ≈ 0.73")&&p.prompt(501).contains("100 °C"));
+   check(p.remaining(500,0)==120000&&p.remaining(120500,0)==0);
+   check(p.prompt(2100).contains("Нет свежего кадра"));
+   b.append(row);p.sample(b,2300,"STAG age=60ms ГАЗ • 810 об/мин");
+   check(p.prompt(2301).contains("Газ • бенз. экв.")&&p.report().contains("rpm_est=812.50"));
+   b.append("01 40 C8 00 00 00 A7 C4 00 8B 00 00 00 00 FF\r");
+   p.sample(b,2800,"STAG no fresh sample");
+   check(p.prompt(2801).contains("Экв. ЭБУ ≈ 0.00"));
+  }
+  {
    String row="01 40 37 1A 00 6B C1 C4 00 8C 00 00 00 00 0E <DATA ERROR";
    check(FuelDiagnosticPlan.mcdQuantity(row)==107);
    check(FuelDiagnosticPlan.mcdQuantity(row.replace("0E","0F"))==-1);

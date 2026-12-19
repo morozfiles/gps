@@ -33,7 +33,7 @@ final class FuelDiagnosticPlan {
   if(mcd()){
    report.append("MCD mode="+mode+"; RX timestamps in ms; STAG latest at reception; phase labels are prompts only.\n");
    if(guided())for(int i=0;i<STEPS.length;i++)report.append("STEP "+(i+1)+" "+STEPS[i]+"\n");
-   report.append("MCD broadcast experiment: ROM 88460011; slow init 0x10; suspected 15625 baud (BRR 0x1F vs ISO 9141 0x2F). ISO 9141-2 then KWP slow init if no confirmed frames. Wait for data up to 20 s, ATBD/ATKW retained (not proof of wire data). No ECU write, no actuator test. Quantity scale and original 88460009 compatibility unverified.\n");
+   report.append("MCD broadcast experiment: ROM 88460011; slow init 0x10; suspected 15625 baud (BRR 0x1F vs ISO 9141 0x2F). ISO 9141-2 then KWP slow init if no confirmed frames. Wait for data up to 20 s, ATBD/ATKW retained (not proof of wire data). No ECU write, no actuator test. Estimate only: Q x 234 us per 0.5 s, MD319791 230 cc/min at 300 kPa adjusted to 333.5 kPa. Gas mode = petrol equivalent only. ROM 88460009 scale unverified.\n");
    setupMcd(3);return;
   }
   if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode)&&!PETROL_CANDIDATES.equals(mode)&&!FACTORY_PULSE.equals(mode))throw new IllegalArgumentException("search mode");
@@ -49,20 +49,63 @@ final class FuelDiagnosticPlan {
  private boolean currentStag;
  private final long[] sums=new long[STEPS.length];
  private final int[] counts=new int[STEPS.length];
+ static final String MCD_LIVE="MCD_LIVE";
+ boolean live(){return MCD_LIVE.equals(searchMode);}
+ // ROM 88460011: Q = min(65535, round(2 * snapshot / 117)).
+ // The working assumption is 4 us per effective pulse tick and a 500 ms window.
+ // Reference profile only. Never apply the STAG pulse/dead-time corrections here.
+ static double mcdRate(double q){
+  if(!(q>=0&&q<65535))return Double.NaN;
+  return q*234e-6/0.5*PetrolModel.FLOW_CC_MIN*PetrolModel.PROFILE_FACTOR*0.06;
+ }
+ static String rateText(double q){double v=mcdRate(q);return Double.isFinite(v)?String.format(Locale.ROOT,"%.2f",v):"—";}
+ private String panel="";
+ private long latest=-1;
+ private int prevStep=-1,winCount,winIndex;
+ private final int[] window=new int[4];
+ private String lastMode="";
+ private final int[] validRates=new int[STEPS.length];
+ private final long[] rateSums=new long[STEPS.length];
+ private int gaps;
+ private void decodeMcd(String line,int q,String stag,long now,int i,boolean stable){
+  String h=line.split("<",2)[0].replaceAll("\\s+","");
+  int[] d=new int[15];for(int j=0;j<15;j++)d[j]=Integer.parseInt(h.substring(2*j,2*j+2),16);
+  String mode=currentStag&&stag.contains(" БЕНЗИН •")?"Бензин":currentStag&&stag.contains(" ГАЗ •")?"Газ":"Топливо неизвестно";
+  boolean gap=latest>=0&&now-latest>1500;
+  if(gap)gaps++;
+  if(gap||prevStep!=i||!mode.equals(lastMode)||q==0||q==65535){winCount=winIndex=0;}
+  latest=now;prevStep=i;lastMode=mode;
+  if(q!=65535){
+   window[winIndex]=q;winIndex=(winIndex+1)%4;winCount=Math.min(4,winCount+1);
+   if(stable){validRates[i]++;rateSums[i]+=q;}
+  }
+  double sum=0;for(int j=0;j<winCount;j++)sum+=window[j];
+  double rpm=d[3]*31.25,volts=d[6]*0.07333;
+  int temp=d[9]-40;
+  String approx=rateText(winCount==0?Double.NaN:sum/winCount);
+  String label=mode.equals("Бензин")?"Бензин ≈ ":mode.equals("Газ")?"Газ • бенз. экв. ≈ ":"Экв. ЭБУ ≈ ";
+  panel=label+approx+" л/ч   •   Q "+q+"\n"+Math.round(rpm)+" об/мин   •   "+temp+" °C   •   "+String.format(Locale.ROOT,"%.1f В",volts)
+   +"\n"+(currentStag?"STAG • "+mode:"STAG • нет свежих данных")+"   •   кадров "+paired;
+  report.append(String.format(Locale.ROOT,"MCD_DECODE ms=%d step=%d fuel=%s Q=%d sum_ms_est=%.3f petrol_equiv_lph_est=%.5f rpm_est=%.2f coolant_C_est=%d volts_est=%.2f flags=%02X load_raw=%d mut15_raw=%d speed_sum=%d stable=%b gap=%b\n",
+   now,i+1,mode,q,q==65535?Double.NaN:q*0.234,mcdRate(q),rpm,temp,volts,d[1],d[2],d[7],d[8],stable,gap));
+ }
  boolean guided(){return MCD_RUN.equals(searchMode);}
- boolean mcd(){return MCD.equals(searchMode)||guided();}
+ boolean mcd(){return MCD.equals(searchMode)||guided()||live();}
  void beginCapture(){cursor=0;firstFrame=-1;}
  int step(long now){return guided()?(int)Math.min(STEPS.length-1,Math.max(0,now-firstFrame)/20000):0;}
  long remaining(long now,long sent){
+  if(live()&&firstFrame>=0)return 120000-(now-firstFrame);
   if(!guided()||firstFrame<0)return 20000-(now-sent);
   return STEPS.length*20000L-(now-firstFrame);
  }
  String prompt(long now){
   if(firstFrame<0)return "Ожидание первого кадра MCD";
-  if(!guided())return "Зажигание включено • двигатель заглушен\nКадров MCD: "+paired;
+  String shown=now-latest>1500?"Нет свежего кадра MCD":panel;
+  if(live())return "MCD • осталось "+Math.max(0,(120999-now+firstFrame)/1000)+" с\n"+shown;
+  if(!guided())return "Зажигание без запуска\n"+shown;
   int i=step(now);long left=(i+1)*20000L-(now-firstFrame);
   if(left<=0)return "Завершение • холостой ход";
-  return "Этап "+(i+1)+" из "+STEPS.length+" • ещё "+((left+999)/1000)+" с\n"+STEPS[i]+"\nКадров MCD: "+paired+(currentStag?" • STAG подключён":" • нет свежих данных STAG");
+  return "Этап "+(i+1)+" из "+STEPS.length+" • ещё "+((left+999)/1000)+" с\n"+STEPS[i]+"\n"+shown;
  }
  // ELM lines may span multiple BLE notifications. Timestamp the terminating delimiter.
  void sample(StringBuilder data,long now,String stag){
@@ -77,14 +120,17 @@ final class FuelDiagnosticPlan {
    long dt=now-firstFrame;
    report.append("MCD_RX ms=").append(now).append(" dt=").append(dt).append(" step=").append(i+1)
     .append(" q=").append(q).append(" raw=").append(line).append(" | ").append(stag).append('\n');
-   if(!guided()||dt>=i*20000L+5000&&dt<(i+1)*20000L){counts[i]++;sums[i]+=q;}
+   boolean stable=!guided()||dt>=i*20000L+5000&&dt<(i+1)*20000L;
+   decodeMcd(line,q,stag,now,i,stable);
+   if(stable){counts[i]++;sums[i]+=q;}
   }
  }
  String mcdSummary(){
   StringBuilder b=new StringBuilder("Кадров MCD: ").append(mcdFrames).append(" • со свежими данными STAG: ").append(freshStag);
   if(guided()&&paired>0&&freshStag==0)b.append("\nНет данных STAG для сравнения");
-  b.append("\nСреднее в сырых единицах");
-  for(int i=0;i<(guided()?STEPS.length:1);i++)b.append("\n").append(i+1).append(". ").append(counts[i]==0?"—":String.format(Locale.ROOT,"%.2f",sums[i]/(double)counts[i])).append(" • n=").append(counts[i]);
+  b.append("\nСреднее Q и бензиновый эквивалент ЭБУ");
+  for(int i=0;i<(guided()?STEPS.length:1);i++)b.append("\n").append(i+1).append(". ").append(counts[i]==0?"—":String.format(Locale.ROOT,"%.2f",sums[i]/(double)counts[i])).append(" • n=").append(counts[i]).append(" • ≈ ").append(validRates[i]==0?"—":rateText(rateSums[i]/(double)validRates[i])).append(" л/ч");
+  b.append("\nПауз >1,5 с: ").append(gaps).append(". В поездку не записано.");
   return b.toString();
  }
  static int mcdQuantity(String line){
