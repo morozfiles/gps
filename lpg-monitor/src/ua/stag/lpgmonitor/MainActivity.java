@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.59",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.60",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -413,9 +413,9 @@ public final class MainActivity extends Activity {
  }
  private void chooseFactoryFuelSearch(){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
-  final String[] modes={FuelDiagnosticPlan.MCD,FuelDiagnosticPlan.PETROL_CANDIDATES,FuelDiagnosticPlan.ENGINE_OFF,FuelDiagnosticPlan.PETROL_IDLE,FuelDiagnosticPlan.PETROL_LOAD};
+  final String[] modes={FuelDiagnosticPlan.FACTORY_PULSE,FuelDiagnosticPlan.MCD,FuelDiagnosticPlan.PETROL_CANDIDATES,FuelDiagnosticPlan.ENGINE_OFF,FuelDiagnosticPlan.PETROL_IDLE,FuelDiagnosticPlan.PETROL_LOAD};
   new AlertDialog.Builder(this).setTitle("Поиск параметра расхода ЭБУ")
-   .setItems(new String[]{"MCD: заводские пакеты расхода (новый тест)","Короткий тест кандидатов (по журналам 0.54)","Полный: зажигание включено, двигатель заглушен","Полный: прогретый двигатель, бензин, холостой ход","Полный: бензин, холостой ход с дополнительной нагрузкой"},(d,i)->startFuelDiagnostic(modes[i]))
+   .setItems(new String[]{"MUT: заводская коррекция впрыска (новый тест)","MCD: заводские пакеты расхода (повтор с мониторингом)","Короткий тест кандидатов (по журналам 0.54)","Полный: зажигание включено, двигатель заглушен","Полный: прогретый двигатель, бензин, холостой ход","Полный: бензин, холостой ход с дополнительной нагрузкой"},(d,i)->startFuelDiagnostic(modes[i]))
    .setNegativeButton("Отмена",null).show();
  }
  private void startFuelDiagnostic(){startFuelDiagnostic(null);}
@@ -438,6 +438,7 @@ public final class MainActivity extends Activity {
    String action=IscDiagnosticPlan.KEY.equals(searchMode)?"Включи зажигание, двигатель НЕ запускай.":IscDiagnosticPlan.LEARN.equals(searchMode)?"После выполненного при необходимости сброса адаптаций прогрей мотор. 10 минут не нажимай газ.":IscDiagnosticPlan.LOAD.equals(searchMode)?"Прогрей мотор; сначала выключи дополнительную нагрузку. Включи и выключи её по подсказкам.":"Прогрей мотор до 80–95 °C; не нажимай газ.";
    message="На открытом воздухе, автомобиль неподвижен, P, ручник. Закрой навигатор и другие OBD-программы. "+action+" Для работающего двигателя: только бензин, без нагрузки (кроме теста нагрузки). Сохранится журнал MUT. Только чтение; приложение не сбрасывает адаптации и не управляет РХХ.";
   }
+  else if(FuelDiagnosticPlan.FACTORY_PULSE.equals(searchMode))message="На открытом воздухе, автомобиль неподвижен, P, ручник. Прогретый двигатель работает на бензине на холостом ходу. Закрой навигатор и другие OBD-программы; STAG оставь включённым. Сначала выключи кондиционер и дополнительную нагрузку. По подсказке включи кондиционер (или обогрев заднего стекла), затем выключи. Не нажимай газ. 6 проходов, только чтение MUT, расход и калибровка не меняются. TXT сохраняется в Download.";
   else if(FuelDiagnosticPlan.MCD.equals(searchMode))message="На открытом воздухе: автомобиль неподвижен, селектор P, ручник. Прогрей двигатель и переключи на бензин. Закрой навигатор и другие OBD-программы; STAG оставь включённым. Не нажимай газ. Тест попробует открыть заводское соединение по адресу 0x10 и 20 секунд принимать пакеты. Никаких записей в ЭБУ или изменений калибровки. Даже если адаптер не поддерживает режим, журнал сохранится в Download.";
   else if(FuelDiagnosticPlan.PETROL_CANDIDATES.equals(searchMode))message="На открытом воздухе, остановись, селектор P, ручник. Двигатель прогрет, работает на бензине на холостом ходу. Закрой навигатор и другие OBD-программы; STAG оставь подключённым. Сначала выключи кондиционер и дополнительную нагрузку. Следи за подсказками: включи кондиционер (или обогрев заднего стекла), когда проверка попросит, затем выключи. Не нажимай газ. 6 коротких проходов, только чтение. Журнал сохранится в Download.";
   else {

@@ -39,6 +39,7 @@ public final class FuelDiagnosticPlanTest{
   testSearchStops();
   testShortlistAndRetry();
   testMcd();
+  testFactoryPulse();
   System.out.println("PASS: OBD + Mitsubishi A0, checksum, bounded raw fallback, factory search table/guards");
  }
  static void testMcd(){
@@ -46,19 +47,52 @@ public final class FuelDiagnosticPlanTest{
   check(FuelDiagnosticPlan.mcdQuantity(frame)==279);
   check(FuelDiagnosticPlan.mcdQuantity(frame.replace("19","18"))==-1);
   check(FuelDiagnosticPlan.mcdQuantity("01 00")==-1);
-  for(int scenario=0;scenario<4;scenario++){
+  for(int scenario=0;scenario<6;scenario++){
    FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD);int steps=0;boolean monitored=false;
    while(p.command()!=null&&steps++<30){
     String c=p.command();check(c.startsWith("AT"));monitored|=c.equals("ATMA");
-    String raw=c.equals("ATMA")?(scenario==0?frame+"\r"+frame:scenario==3?frame+"\nMONITOR_STOP_TIMEOUT":"NO DATA"):"OK";
+    String raw=c.equals("ATMA")?((scenario==0||scenario==5)?frame+"\r"+frame:scenario==3?frame+"\nMONITOR_STOP_TIMEOUT":"NO DATA"):"OK";
     if(scenario==1&&c.equals("ATIIA10"))raw="?";
+    if(scenario>=4&&c.equals("ATSI"))raw="BUS INIT: ...ERROR";
     p.accept(c,raw,steps*1000,"STAG test");
    }
    check(p.done()&&steps<30);
    check(monitored==(scenario!=1));
-   check(p.failure().isEmpty()==(scenario==0));
-   if(scenario==0)check(p.report().contains("MCD valid frames=2"));
+   check(p.failure().isEmpty()==(scenario==0||scenario==5));
+   if(scenario>=4)check(p.report().contains("MCD_INIT_UNCONFIRMED"));
+   if(scenario==0||scenario==5)check(p.report().contains("MCD valid frames=2"));
    if(scenario==3)check(p.report().contains("MCD valid frames=1"));
+  }
+ }
+ static void testFactoryPulse(){
+  check(FuelDiagnosticPlan.voltageCorrectionUs(18)==272);
+  check(FuelDiagnosticPlan.voltageCorrectionUs(24)==360);
+  check(FuelDiagnosticPlan.effectivePulseUs(2364,18)[0]==2092);
+  check(FuelDiagnosticPlan.effectivePulseUs(2208,17)[0]==1948);
+  check(FuelDiagnosticPlan.effectivePulseUs(3208,24)[0]==2848);
+  check(FuelDiagnosticPlan.effectivePulseUs(1280,18)==null);
+  check(FuelDiagnosticPlan.effectivePulseUs(2365,18)==null);
+  for(int scenario=0;scenario<=1;scenario++){
+   FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.FACTORY_PULSE);
+   int steps=0;
+   while(p.command()!=null&&steps++<260){
+    String cmd=p.command();
+    boolean sample=p.stage().contains("pass=");
+    String raw=searchReply(cmd,true,false);
+    if(sample){
+     if(cmd.equals("010C"))raw="486B00410C0BB8C3";
+     else if(cmd.equals("A02F"))raw="486B00E00093";
+     else if(cmd.equals("A029"))raw="486B00E0099C";
+     else if(cmd.equals("A02A"))raw="486B00E03CCF";
+     else if(cmd.equals("A079"))raw=scenario==0?"486B00E012A5":"NO DATA";
+     else throw new AssertionError("unexpected probe "+cmd);
+    }
+    p.accept(cmd,raw,steps*500L,"STAG test");
+   }
+   check(p.done()&&steps<260);
+   check(p.failure().isEmpty()==(scenario==0));
+   check(p.summary().contains(scenario==0?"30/30":"0/30"));
+   if(scenario==0)check(p.report().contains("candidate_effective_us=2092..2092"));
   }
  }
  static String searchReply(String cmd,boolean running,boolean moving){

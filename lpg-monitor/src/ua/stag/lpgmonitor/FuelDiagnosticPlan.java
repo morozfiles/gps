@@ -14,7 +14,7 @@ final class FuelDiagnosticPlan {
  private final StringBuilder report=new StringBuilder("FUEL DIAGNOSTIC OBD-II + MUT-II\nMUT meanings/scales are ECU-dependent; raw replies retained.\n");
  private int index;private boolean mut,a0,a0Repeated,done,obdFound;private int obdResponses,mutResponses,a0Responses;private int prevIpwHigh=-1;private long prevIpwAt;
  private String stage="OBD-II ISO/KWP";
- static final String ENGINE_OFF="ENGINE_OFF", PETROL_IDLE="PETROL_IDLE", PETROL_LOAD="PETROL_LOAD", PETROL_CANDIDATES="PETROL_CANDIDATES", MCD="MCD";
+ static final String ENGINE_OFF="ENGINE_OFF", PETROL_IDLE="PETROL_IDLE", PETROL_LOAD="PETROL_LOAD", PETROL_CANDIDATES="PETROL_CANDIDATES", FACTORY_PULSE="FACTORY_PULSE", MCD="MCD";
  private static final String[] CANDIDATES={"21","29","2A","2F","04","1A","20","3C","5A","5B","5C","5D","5E","5F","79","7A","7B","7C","7D","7E","7F","9A","9B","A1","A2","A3","A7","A8","A9","AA","AC","B9"};
  private final String searchMode;
  private final IscDiagnosticPlan isc;
@@ -35,9 +35,10 @@ final class FuelDiagnosticPlan {
    Collections.addAll(queue,"ATZ","ATE0","ATL0","ATS1","ATH1","ATSP3","ATAL","ATKW0","ATIIA10","ATSI","ATKW","ATMA","ATPC");
    stage="MCD: инициализация 0x10";return;
   }
-  if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode)&&!PETROL_CANDIDATES.equals(mode))throw new IllegalArgumentException("search mode");
+  if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode)&&!PETROL_CANDIDATES.equals(mode)&&!FACTORY_PULSE.equals(mode))throw new IllegalArgumentException("search mode");
   report.append("FACTORY FUEL SEARCH: ").append(mode).append("\nOnly ISO9141-2 mode A0 table reads 01..BF; no raw MUT commands, actuator tests, writes or DTC clear.\nTimed passes; periodic reference RPM, injection pulse and vehicle speed. Unknown byte meanings are not asserted.\n");
   if(PETROL_CANDIDATES.equals(mode))report.append("SHORTLIST: six cycles, 2 baseline / 2 load / 2 return; raw candidates only.\n");
+  if(factoryPulse())report.append("ROM 88460011 hypothesis: A029/2A = corrected electrical pulse (us); A079 = low byte of voltage compensation. Invert ROM correction table; no MCD quantity units verified, no changes to live consumption.\n");
   setupSearchHandshake();
  }
  boolean mcd(){return MCD.equals(searchMode);}
@@ -48,7 +49,7 @@ final class FuelDiagnosticPlan {
   if((sum&255)!=Integer.parseInt(hex.substring(28,30),16))return -1;
   return Integer.parseInt(hex.substring(8,12),16);
  }
- private int mcdFrames;
+ private int mcdFrames;private boolean mcdInitFailed;
  private void acceptMcd(String cmd,String raw,long elapsed,String stag){
   report.append(elapsed).append(" MCD ").append(cmd).append(" =>\n").append(raw).append("\n| ").append(stag).append('\n');
   if("ATMA".equals(cmd)){
@@ -59,11 +60,19 @@ final class FuelDiagnosticPlan {
    if(raw.contains("MONITOR_STOP_TIMEOUT")||raw.contains("MONITOR_INTERRUPTED")){
     stopSearch("Мониторинг прерван; сырые данные сохранены");return;
    }
-   if(mcdFrames==0)failure="Нет подтверждённых 15-байтовых кадров MCD; журнал сохранён";
+   if(mcdFrames==0)failure=(mcdInitFailed?"Инициализация MCD не подтверждена; ":"")+"Нет подтверждённых 15-байтовых кадров MCD; журнал сохранён";
    stage="MCD: завершение";return;
   }
   String upper=raw.toUpperCase(Locale.ROOT);
   if("TIMEOUT".equals(raw)){stopSearch("Нет приглашения ELM");return;}
+  // Wait for the previous ISO session to expire before trying address 10.
+  if("ATIIA10".equals(cmd)&&upper.contains("OK"))delayMillis=10000;
+  // Some ELM implementations reject the nonstandard handshake even when the
+  // ECU sent keys. Attempt passive capture anyway, not another ECU request.
+  if("ATSI".equals(cmd)&&(!upper.contains("OK")||upper.contains("ERROR"))){
+   mcdInitFailed=true;report.append("MCD_INIT_UNCONFIRMED; continuing informational query and passive monitoring\n");
+   stage="MCD: инициализация не подтверждена, попытка пассивного приёма";return;
+  }
   // ATKW is an informational query only; clones may not support it.
   if(!cmd.equals("ATZ")&&!cmd.equals("ATKW")&&!cmd.equals("ATPC")&&(!upper.contains("OK")||upper.contains("ERROR"))){
    stopSearch("Команда "+cmd+" не подтверждена; журнал сохранён");return;
@@ -83,7 +92,8 @@ final class FuelDiagnosticPlan {
   handshakeAttempt++;delayMillis=4500;setupSearchHandshake();
  }
  long nextDelayMillis(){return actuator!=null?actuator.delay():isc!=null?isc.delay():delayMillis;}
- private boolean shortlist(){return PETROL_CANDIDATES.equals(searchMode);}
+ private boolean factoryPulse(){return FACTORY_PULSE.equals(searchMode);}
+ private boolean shortlist(){return PETROL_CANDIDATES.equals(searchMode)||factoryPulse();}
  private int maxPasses(){return shortlist()?6:2;}
  private String phase(){return searchPass<=2?"BASELINE":searchPass<=4?"LOAD":"RETURN";}
  private String action(){return searchPass<=2?"ХХ: нагрузка выключена":searchPass<=4?"ВКЛЮЧИ кондиционер / обогрев":"ВЫКЛЮЧИ дополнительную нагрузку";}
@@ -101,13 +111,17 @@ final class FuelDiagnosticPlan {
  IscActuatorPlan.Snapshot iscSnapshot(long now){return actuator==null?null:actuator.snapshot(now);}
  void beforeSend(String cmd,long now){if(actuator!=null)actuator.beforeSend(cmd,now);}
  void transportLost(String reason){if(actuator!=null)actuator.transportLost(reason);}
- String summary(){return actuator!=null?actuator.summary():isc!=null?isc.summary():"";}
+ String summary(){return actuator!=null?actuator.summary():isc!=null?isc.summary():factoryPulse()?"Согласованных MUT замеров: "+pulseValid+"/"+pulseTotal+". Расход не изменён.":"";}
  private void stopSearch(String reason){failure=reason;queue.clear();done=true;}
  private void startSearchPass(){
   searchPass++;searchDone=0;queue.clear();
   // A0 is a table-read service on the verified ISO session. Never issue bare IDs,
   // or IDs >= C0 (actuation/special routines in native MUT implementations).
-  if(shortlist()){
+  if(factoryPulse()){
+   pulseIndex=0;
+   for(int i=0;i<5;i++)Collections.addAll(queue,PULSE_SEQUENCE);
+   if(searchPass==3||searchPass==5)delayMillis=8500;
+  }else if(shortlist()){
    for(String id:CANDIDATES)queue.add("A0"+id);
    Collections.addAll(queue,"A021","A029","A02A","A02F");
    if(searchPass==3||searchPass==5)delayMillis=6500;
@@ -147,12 +161,44 @@ final class FuelDiagnosticPlan {
    if(ENGINE_OFF.equals(searchMode)?value!=0:value<10){stopSearch("Режим двигателя не соответствует выбранному; повтори проверку");return;}
   }
   if(cmd.equals("A02F")&&value!=0){stopSearch(value<0?"Нет контрольного ответа MUT скорости":"Автомобиль движется; поиск прерван");return;}
+  if(factoryPulse()&&searchPass>0)acceptPulseSample(cmd,raw,elapsed,stag);
   if(queue.isEmpty()){
    if(searchPass==0){
     if(!obdFound||!searchRpmConfirmed||searchHandshakeReplies<2){retrySearchHandshake("MUT A0 не подтверждён");return;}
     startSearchPass();
-   }else if(searchPass<maxPasses())startSearchPass();else done=true;
+   }else if(searchPass<maxPasses())startSearchPass();else{done=true;if(factoryPulse()&&pulseValid==0)failure="Нет согласованных замеров MUT; проверь журнал";}
   }
+ }
+ // Diagnostic only, not connected to PetrolModel, trip totals or ECU writes.
+ // In ROM 88460011 the effective injection accumulator uses 4 us ticks before
+ // voltage correction and the nonlinear short-pulse table at 0x3803.
+ private static final int[] SHORT_PULSE={143,137,132,126,121,115,110,105,100,95,90,86,81,77,72,68,64,60,57,53,49,46,43,40,37,34,32,29,27,25,23,21,19,18,16,15,13,12,11,10,10,9,8,8,8,7,7,7,7,7,6,6,5,5,4,4,3,3,2,2,1,1,0,0,0,0};
+ private static final String[] PULSE_SEQUENCE={"A02F","010C","A079","A029","A02A","A029","A079"};
+ private final int[] pulseValues=new int[PULSE_SEQUENCE.length];private int pulseIndex,pulseValid,pulseTotal;private double pulseRpm;private long pulseStart;
+ static int voltageCorrectionUs(int a079){return 4*((a079*15+2)/4);}
+ static int[] effectivePulseUs(int electrical,int a079){
+  // Below the calibrated minimum or at saturation the inversion is not unique.
+  if(electrical<=1280||electrical>=65535||(electrical&3)!=0||a079<0||a079>255)return null;
+  int target=electrical/4-voltageCorrectionUs(a079)/4,lo=-1,hi=-1;
+  for(int n=Math.max(0,target-143);n<=target;n++){
+   if(n+(n<=520?SHORT_PULSE[n/8]:0)==target){if(lo<0)lo=n;hi=n;}
+  }
+  return lo<0?null:new int[]{lo*4,hi*4};
+ }
+ private void acceptPulseSample(String cmd,String raw,long elapsed,String stag){
+  int i=pulseIndex++;
+  if(i==0){pulseStart=elapsed;pulseRpm=Double.NaN;}
+  if(i==1)pulseRpm=IscActuatorPlan.rpm(raw);
+  else pulseValues[i]=IscActuatorPlan.strictA0(cmd,raw);
+  if(pulseIndex<PULSE_SEQUENCE.length)return;
+  pulseIndex=0;pulseTotal++;
+  // Stable bracket does not imply an atomic read; retain all source responses.
+  boolean ok=elapsed-pulseStart<=8000&&pulseValues[0]==0&&pulseRpm>=300&&pulseRpm<=2000&&pulseValues[2]>=0&&pulseValues[2]==pulseValues[6]&&pulseValues[3]>=0&&pulseValues[3]==pulseValues[5]&&pulseValues[4]>=0;
+  int electrical=ok?pulseValues[3]*256+pulseValues[4]:-1;
+  int[] effective=ok?effectivePulseUs(electrical,pulseValues[2]):null;
+  if(effective==null){report.append("FACTORY_PULSE rejected: inconsistent, slow, clamped or unavailable sample\n");return;}
+  pulseValid++;
+  report.append("FACTORY_PULSE phase=").append(phase()).append(" duration_ms=").append(elapsed-pulseStart).append(" rpm=").append(fmt(pulseRpm)).append(" electrical_us=").append(electrical).append(" A079=").append(pulseValues[2]).append(" voltage_correction_us=").append(voltageCorrectionUs(pulseValues[2])).append(" candidate_effective_us=").append(effective[0]).append("..").append(effective[1]).append(" | ").append(stag).append('\n');
  }
  private void setupObd(){queue.clear();Collections.addAll(queue,ElmSpeedProtocol.SETUP);
   queue.add("ATSP"+protocols[index]);queue.add("0100");queue.add("010C");
