@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.52",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.59",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -275,13 +275,133 @@ public final class MainActivity extends Activity {
  }
  private void showIscMenu(){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
-  final String[] options={"Сервисный режим РХХ (SAS) • тест №30","Проверка положения • зажигание включено (30 с)","Проверка прогретого ХХ (2 мин)","Обучение ХХ после сброса (10 мин)","Проверка реакции на нагрузку (1,5 мин)","Пошаговая инструкция • регулировка и адаптация"};
-  new AlertDialog.Builder(this).setTitle("Настройка РХХ • Space Star 4G18")
-   .setItems(options,(d,i)->{
-    if(i==5){showIscGuide();return;}
-    String[] modes={IscActuatorPlan.MODE,IscDiagnosticPlan.KEY,IscDiagnosticPlan.IDLE,IscDiagnosticPlan.LEARN,IscDiagnosticPlan.LOAD};
-    startFuelDiagnostic(modes[i]);
-   }).setNegativeButton("Закрыть",null).show();
+  if(prefs.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false)){showIscRecovery();return;}
+  new IscPanel().show();
+ }
+ // One live MUT session owned by the screen; activation is never automatic.
+ private final class IscPanel {
+  final int RED=0xffff7676;
+  final Dialog dialog=new Dialog(MainActivity.this);
+  final LinearLayout body=new LinearLayout(MainActivity.this);
+  final TextView[] values=new TextView[IscActuatorPlan.ROWS.length],dots=new TextView[values.length];
+  TextView state,confirmation,learning;
+  Button enable,disable,reconnect,learn,close,share;
+  CheckBox parked,loads,petrol;
+  FuelDiagnostic session;
+  JournalExport.Saved saved;
+  boolean closing=false;
+  int dp(int d){return Math.round(d*getResources().getDisplayMetrics().density);}
+  void show(){
+   dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+   dialog.setCancelable(false);
+   ScrollView scroll=new ScrollView(MainActivity.this);
+   LinearLayout frame=new LinearLayout(MainActivity.this);frame.setOrientation(LinearLayout.VERTICAL);frame.setPadding(dp(18),dp(10),dp(18),dp(8));frame.setBackgroundColor(0xff12181c);
+   body.setOrientation(LinearLayout.VERTICAL);body.setPadding(0,dp(4),0,dp(6));body.setBackgroundColor(0xff12181c);
+   dialog.setContentView(frame);
+   label(frame,"Регулировка РХХ • 4G18",22).setTextColor(GREEN);
+   LinearLayout control=new LinearLayout(MainActivity.this);control.setOrientation(LinearLayout.HORIZONTAL);frame.addView(control);
+   enable=new Button(MainActivity.this);enable.setText("Включить сервисный режим");control.addView(enable,new LinearLayout.LayoutParams(0,-2,1));
+   disable=new Button(MainActivity.this);disable.setText("Отключить сервисный режим");control.addView(disable,new LinearLayout.LayoutParams(0,-2,1));
+   enable.setEnabled(false);disable.setEnabled(false);
+   state=label(frame,"Подготовка подключения к Vgate…",16);state.setMaxLines(4);
+   scroll.setFillViewport(true);scroll.addView(body);frame.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+   for(int i=0;i<values.length;i++){
+    LinearLayout row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(3),0,dp(3));body.addView(row,new LinearLayout.LayoutParams(-1,-2));
+    TextView dot=new TextView(MainActivity.this);dot.setText("●");dot.setTextColor(RED);dot.setTextSize(21);row.addView(dot,new LinearLayout.LayoutParams(dp(28),-2));dots[i]=dot;
+    TextView name=new TextView(MainActivity.this);name.setText(IscActuatorPlan.ROWS[i]);name.setTextSize(16);row.addView(name,new LinearLayout.LayoutParams(0,-2,1.2f));
+    TextView value=new TextView(MainActivity.this);value.setText("—");value.setTextSize(17);value.setGravity(Gravity.END);row.addView(value,new LinearLayout.LayoutParams(0,-2,1));values[i]=value;
+    View separator=new View(MainActivity.this);separator.setBackgroundColor(0xff2a363e);body.addView(separator,new LinearLayout.LayoutParams(-1,dp(1)));
+   }
+   label(body,"Подтверди вручную условия, которые ЭБУ не может проверить:",15);
+   parked=new CheckBox(MainActivity.this);parked.setText("Селектор P, ручник затянут, автомобиль стоит");body.addView(parked);
+   loads=new CheckBox(MainActivity.this);loads.setText("Фары, печка, обогревы и A/C выключены; вентилятор охлаждения остановился сам");body.addView(loads);
+   petrol=new CheckBox(MainActivity.this);petrol.setText("Бензин подтверждён вручную (если STAG не подключён)");body.addView(petrol);
+   CompoundButton.OnCheckedChangeListener changed=(b,c)->{
+    b.setTextColor(c?GREEN:RED);if(session!=null){session.setIscManual(manualFlags());enable.setEnabled(false);}
+   };
+   parked.setTextColor(RED);loads.setTextColor(RED);petrol.setTextColor(RED);
+   parked.setOnCheckedChangeListener(changed);loads.setOnCheckedChangeListener(changed);petrol.setOnCheckedChangeListener(changed);
+   label(body,"Обороты 700–800 — цель регулировки. Если обороты вне нормы, включить режим можно только в защитном диапазоне 450–1300. Красный = вне нормы или нет данных.",14);
+   
+   learning=label(body,"Обучение ЭБУ: не запущено",16);
+   learn=button(body,"Наблюдать обучение ХХ (10 минут)");learn.setEnabled(false);
+   label(body,"Порядок действий",19).setTextColor(GREEN);
+   label(body,"1. На открытом воздухе прогрей мотор до 80–90 °C. Переключи на бензин, P, ручник; выключи нагрузки, не отключай вентилятор принудительно. Закрой навигатор и другие OBD-программы.\n2. Дождись данных и подтверди условия. Нажми «Включить сервисный режим». Первый тест — только наблюдение, винт не трогай.\n3. После подтверждения совместимости и фиксации, если обороты не в норме, регулируется только воздушный байпас SAS. Не трогай заводской упор дросселя или TPS.\n4. Нажми «Отключить сервисный режим» и дождись подтверждения выхода. Автовыход — 120 с. Если связь потеряна, заглуши мотор, выключи зажигание, не езди.\n5. Выключи зажигание, затем запусти мотор, подключи экран заново и наблюдай обучение ХХ 10 минут на бензине без нагрузки. Адаптацию выполняет ЭБУ; запись памяти приложение не подтверждает.",14);
+   reconnect=button(body,"Подключить / повторить связь");
+   share=button(body,"Поделиться последним журналом РХХ");share.setEnabled(false);
+   confirmation=label(frame,"Калибровочный режим не включён",19);confirmation.setTextColor(RED);
+   close=button(frame,"Закрыть и сохранить журнал");
+   enable.setOnClickListener(v->{if(session!=null){enable.setEnabled(false);disable.setEnabled(true);learn.setEnabled(false);session.iscEnter();state.setText("Проверяю условия перед C3…");}});
+   disable.setOnClickListener(v->{if(session!=null){disable.setEnabled(false);enable.setEnabled(false);session.iscRelease();state.setText("Запрошено отключение…");}});
+   learn.setOnClickListener(v->{if(session!=null){learn.setEnabled(false);enable.setEnabled(false);session.iscLearn();}});
+   reconnect.setOnClickListener(v->start());
+   share.setOnClickListener(v->shareSaved());
+   close.setOnClickListener(v->{
+    if(session==null){dialog.dismiss();return;}
+    closing=true;close.setEnabled(false);enable.setEnabled(false);disable.setEnabled(false);learn.setEnabled(false);
+    state.setText("Закрытие: проверяю освобождение РХХ и сохраняю журнал…");session.cancel();
+   });
+   dialog.show();
+   if(dialog.getWindow()!=null){
+    dialog.getWindow().setLayout(-1,-1);
+    dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+   }
+   start();
+  }
+  int manualFlags(){return (parked.isChecked()?IscActuatorPlan.PARK:0)|(loads.isChecked()?IscActuatorPlan.LOADS:0)|(petrol.isChecked()?IscActuatorPlan.PETROL_MANUAL:0);}
+  void start(){
+   if(session!=null||fuelDiagnostic!=null)return;
+   if(prefs.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false)){showIscRecovery();return;}
+   String mac=prefs.getString("direct_mac","");
+   if(mac.isEmpty()){state.setText("Выбери Vgate в настройках расходомера");return;}
+   if(checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
+    requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT},53);state.setText("Разреши Bluetooth и повтори подключение");return;
+   }
+   if(!ObdMonitorService.reserveDiagnostic()){state.setText("Vgate уже занят");return;}
+   parked.setChecked(false);loads.setChecked(false);petrol.setChecked(false);
+   closing=false;
+   enable.setEnabled(false);disable.setEnabled(false);learn.setEnabled(false);reconnect.setEnabled(false);
+   state.setText("Подключение к Vgate…");
+   for(int i=0;i<values.length;i++){values[i].setText("—");dots[i].setTextColor(RED);}
+   confirmation.setText("Калибровочный режим не включён");confirmation.setTextColor(RED);
+   FuelDiagnostic f=new FuelDiagnostic(MainActivity.this,mac,prefs.getString("direct_transport","BLE"),IscActuatorPlan.MODE,
+    msg->runOnUiThread(()->{if(dialog.isShowing()&&!closing&&session!=null&&msg.contains("Подключение"))state.setText(msg);}),
+    (result,error,summary)->runOnUiThread(()->finished(result,error,summary)));
+   session=f;fuelDiagnostic=f;f.setIscManual(manualFlags());
+   f.setIscProgress(snap->runOnUiThread(()->{if(snap!=null&&dialog.isShowing()&&session==f)render(snap);}));
+   f.start();
+  }
+  void render(IscActuatorPlan.Snapshot snap){
+   if(isFinishing()||isDestroyed())return;
+   for(int i=0;i<values.length;i++){values[i].setText(snap.value[i]);dots[i].setTextColor(snap.ok[i]?GREEN:RED);}
+   state.setText(snap.status);
+   confirmation.setText(snap.confirmation);confirmation.setTextColor(snap.confirmed||snap.released?GREEN:RED);
+   learning.setText(snap.learnText);
+   enable.setEnabled(!closing&&snap.ready);disable.setEnabled(!closing&&snap.canDisable);learn.setEnabled(!closing&&snap.canLearn);
+  }
+  void finished(JournalExport.Saved result,String error,String summary){
+   fuelDiagnostic=null;session=null;saved=result;
+   if(isFinishing()||isDestroyed()||!dialog.isShowing())return;
+   boolean pending=prefs.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false);
+   for(int i=0;i<values.length;i++){dots[i].setTextColor(RED);values[i].setText("—");}
+   enable.setEnabled(false);disable.setEnabled(false);learn.setEnabled(false);reconnect.setEnabled(!closing);share.setEnabled(saved!=null);
+   close.setEnabled(true);
+   state.setText((error.isEmpty()?"Связь закрыта":error)+(summary.isEmpty()?"":"\n"+summary)+(result==null?"":"\nDownload/"+result.name));
+   if(pending){confirmation.setText("ВЫХОД НЕ ПОДТВЕРЖДЁН — ВЫКЛЮЧИ ЗАЖИГАНИЕ");confirmation.setTextColor(RED);}
+   else if(confirmation.getText().toString().contains("ПОДТВЕРЖДЁН ЭБУ")){confirmation.setText("Связь закрыта • сервисный режим не активен");confirmation.setTextColor(RED);}
+   if(closing){
+    dialog.dismiss();
+    if(pending){showIscRecovery();}
+    else if(saved!=null)new AlertDialog.Builder(MainActivity.this).setTitle("Журнал РХХ сохранён").setMessage("Download/"+saved.name+"\n"+summary)
+     .setPositiveButton("Поделиться",(d,w)->shareSaved()).setNegativeButton("Закрыть",null).show();
+   }
+  }
+  void shareSaved(){
+   if(saved==null)return;
+   Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM,saved.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+   send.setClipData(ClipData.newUri(getContentResolver(),saved.name,saved.uri));
+   try{startActivity(Intent.createChooser(send,"Отправить журнал РХХ"));}catch(Exception e){toast("Файл в Download");}
+  }
  }
  private boolean isIscMode(String mode){return IscActuatorPlan.MODE.equals(mode)||IscDiagnosticPlan.supports(mode);}
  private void showIscRecovery(){
@@ -290,18 +410,6 @@ public final class MainActivity extends Activity {
    .setNegativeButton("Пока не выключал",null).setPositiveButton("Двигатель и зажигание выключены",(d,w)->{
     if(prefs.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,false).commit())toast("Подтверждение выключения записано");else toast("Не удалось сохранить подтверждение");
    }).show();
- }
- private void showIscGuide(){
-  new AlertDialog.Builder(this).setTitle("Регулировка базового холостого хода (SAS)")
-   .setMessage("Space Star 4G18 MPI, MR578041. Руководство Mitsubishi: разделы 00-19, 13B-78, 11B-11. Базовые обороты в тесте №30: 750 ± 50 об/мин. После выхода обычный ХХ: 750 ± 100.\n\n"
-    +"1. Сначала убедись, что РХХ, свечи, форсунки, компрессия, дроссель и отсутствие подсоса воздуха в порядке. Заводской SAS не нужно трогать без причины.\n\n"
-    +"2. На открытом воздухе прогрей двигатель до 80–90 °C. Селектор строго P, ручник, машина неподвижна, бензин. Выключи A/C, печку, фары, обогревы и другие нагрузки; дождись естественной остановки вентилятора охлаждения, НЕ отключай его. Закрой другие OBD-программы, оставь STAG подключённым.\n\n"
-    +"3. Запусти «Сервисный режим РХХ (SAS)». Программа проверяет ID ЭБУ и условия, отправляет A0C3 только после проверки. Дождись надписи «ФИКСАЦИЯ ПОДТВЕРЖДЕНА» (флаг A022 0x04 и текущие/целевые шаги совпали). Если связи нет или режим не подтверждён, винт не трогай.\n\n"
-    +"4. Смотри точные обороты OBD. Если они 700–800, ничего не регулируй. При необходимости подстрой только воздушный винт SAS (байпас), НЕ заводской упор заслонки Fixed SAS и не датчик TPS. Не нажимай газ. Если двигатель глохнет, обороты резко растут или включился вентилятор — останови тест; если опасно, сразу выключи зажигание.\n\n"
-    +"5. Нажми «Завершить / освободить РХХ»; максимум 120 сек, затем автоотмена. Программа отправляет A0F3 и проверяет исчезновение флага. Если освобождение не подтверждено — заглуши двигатель, выключи зажигание, не езди.\n\n"
-    +"6. После подтверждения выхода выключи зажигание, затем запусти и прогрей мотор на бензине. Оставь на ХХ без нагрузки около 10 минут (пункт «Обучение ХХ»). Если аккумулятор уже отключался при ремонте, после прогрева также выполни 10 минут ХХ на бензине, P, без нагрузки. Специально отключать питание для регулировки не нужно. Приложение считает время и наблюдает параметры, а обучение выполняет сам ЭБУ. После этого проверь ХХ и реакцию на нагрузку.\n\n"
-    +"Принудительная команда и отмена найдены в ROM 88460011, совместимость твоего Vgate/старой ROM проверяется на автомобиле. Первый сеанс — только проверка без вращения винта: сохрани журнал. F3 освобождает исполнительные тесты, не является сбросом адаптаций РХХ.")
-   .setPositiveButton("Понятно",(d,w)->showIscMenu()).setNegativeButton("Закрыть",null).show();
  }
  private void chooseFactoryFuelSearch(){
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}

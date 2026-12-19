@@ -7,11 +7,19 @@ import java.util.concurrent.*;
 
 final class FuelDiagnostic {
  interface Progress {void update(String state);}
+ interface IscProgress {void update(IscActuatorPlan.Snapshot snapshot);}
  interface Finished {void done(JournalExport.Saved saved,String error,String summary);}
  private final Context ctx;private final String mac,transport,searchMode;
  private final Progress progress;private final Finished finished;
  private volatile boolean cancelled;
  private volatile FuelDiagnosticPlan currentPlan;
+ private volatile int iscManual;
+ private volatile IscProgress iscProgress;
+ void setIscProgress(IscProgress p){iscProgress=p;}
+ synchronized void setIscManual(int flags){iscManual=flags;FuelDiagnosticPlan p=currentPlan;if(p!=null)p.iscManual(flags);}
+ void iscEnter(){FuelDiagnosticPlan p=currentPlan;if(p!=null)p.iscEnter();}
+ void iscRelease(){FuelDiagnosticPlan p=currentPlan;if(p!=null)p.iscRelease();}
+ void iscLearn(){FuelDiagnosticPlan p=currentPlan;if(p!=null)p.iscLearn();}
  FuelDiagnostic(Context context,String mac,String transport,Progress progress,Finished finished){
   this(context,mac,transport,null,progress,finished);
  }
@@ -37,7 +45,7 @@ final class FuelDiagnostic {
   }catch(Exception e){return false;}finally{if(p!=null&&p.isAlive())p.destroyForcibly();}
  }
  private void run(){
-  HandlerThread ht=null;Handler h=null;DirectObd[] direct={null};FuelDiagnosticPlan plan=new FuelDiagnosticPlan(searchMode);currentPlan=plan;String error="";JournalExport.Saved saved=null;
+  HandlerThread ht=null;Handler h=null;DirectObd[] direct={null};FuelDiagnosticPlan plan=new FuelDiagnosticPlan(searchMode);synchronized(this){currentPlan=plan;plan.iscManual(iscManual);}String error="";JournalExport.Saved saved=null;
   try{
    long until=SystemClock.elapsedRealtime()+12000;
    while(ObdMonitorService.active&&!ObdMonitorService.diagnosticReleased&&!cancelled&&SystemClock.elapsedRealtime()<until)Thread.sleep(100);
@@ -48,12 +56,13 @@ final class FuelDiagnostic {
    CountDownLatch opened=new CountDownLatch(1);
    h.post(()->{try{direct[0]=new DirectObd(ctx,new Handler(Looper.myLooper()));direct[0].startDiagnostic(mac,transport,plan);}finally{opened.countDown();}});
    if(!opened.await(5,TimeUnit.SECONDS))throw new IOException("Не удалось запустить Vgate");
-   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:plan.mcd()?90000:plan.actuator()?240000:plan.isc()?720000:540000),nextCheck=0;
+   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:plan.mcd()?90000:plan.actuator()?1800000:plan.isc()?720000:540000),nextCheck=0;
    while(!cancelled&&SystemClock.elapsedRealtime()<deadline){
-    final String[] state={""};final boolean[] closed={false};CountDownLatch snapshot=new CountDownLatch(1);
-    h.post(()->{try{state[0]=direct[0].state();closed[0]=direct[0].isClosed();}finally{snapshot.countDown();}});
+    final String[] state={""};final boolean[] closed={false};final IscActuatorPlan.Snapshot[] isc={null};CountDownLatch snapshot=new CountDownLatch(1);
+    h.post(()->{try{state[0]=direct[0].state();closed[0]=direct[0].isClosed();if(plan.actuator())isc[0]=plan.iscSnapshot(SystemClock.elapsedRealtime());}finally{snapshot.countDown();}});
     if(!snapshot.await(3,TimeUnit.SECONDS))throw new IOException("Транспорт не отвечает");
     progress.update(state[0]);
+    if(iscProgress!=null&&isc[0]!=null)iscProgress.update(isc[0]);
     if(closed[0]){if(!plan.failure().isEmpty())error=plan.failure();else if(!plan.done())error=state[0];break;}
     long now=SystemClock.elapsedRealtime();
     if(now>=nextCheck){if(!navigatorInactive())throw new IOException("Навигатор запущен или его состояние неизвестно; Vgate освобождён");nextCheck=now+2500;}
@@ -77,7 +86,7 @@ final class FuelDiagnostic {
     try{
      while(SystemClock.elapsedRealtime()<stopDeadline){
       CountDownLatch snap=new CountDownLatch(1);boolean[] closedState={false};
-      finishHandler.post(()->{try{closedState[0]=direct[0]==null||direct[0].isClosed();}finally{snap.countDown();}});
+      finishHandler.post(()->{try{closedState[0]=direct[0]==null||direct[0].isClosed();if(iscProgress!=null)iscProgress.update(plan.iscSnapshot(SystemClock.elapsedRealtime()));}finally{snap.countDown();}});
       if(!snap.await(1000,TimeUnit.MILLISECONDS)||closedState[0])break;
       progress.update("Освобождение РХХ — дождись подтверждения; если связь пропала, заглуши двигатель");
       Thread.sleep(200);
@@ -86,6 +95,7 @@ final class FuelDiagnostic {
    }
    if(h!=null){CountDownLatch closed=new CountDownLatch(1);h.post(()->{try{if(direct[0]!=null)direct[0].close();}finally{closed.countDown();}});try{closed.await(5,TimeUnit.SECONDS);}catch(InterruptedException ignored){}}
    if(ht!=null){ht.quitSafely();try{ht.join(2000);}catch(InterruptedException ignored){}}
+   if(plan.actuator()&&iscProgress!=null)iscProgress.update(plan.iscSnapshot(SystemClock.elapsedRealtime()));
    if(plan.actuator()&&plan.releasePending()){
     error+=(error.isEmpty()?"":"; ")+"ОСВОБОЖДЕНИЕ РХХ НЕ ПОДТВЕРЖДЕНО. Заглуши двигатель, выключи зажигание, не продолжай движение.";
    }else if(plan.actuator()&&!plan.failure().isEmpty()&&error.isEmpty())error=plan.failure();

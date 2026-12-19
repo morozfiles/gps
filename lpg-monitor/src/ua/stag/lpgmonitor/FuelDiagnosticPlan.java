@@ -93,6 +93,12 @@ final class FuelDiagnosticPlan {
  boolean releasePending(){return actuator!=null&&actuator.possiblyActive();}
  boolean releaseVerified(){return actuator!=null&&actuator.released();}
  void requestStop(String reason){if(actuator!=null)actuator.requestStop(reason);}
+ void iscManual(int flags){if(actuator!=null)actuator.manual(flags);}
+ void iscEnter(){if(actuator!=null)actuator.requestEnter();}
+ void iscRelease(){if(actuator!=null)actuator.requestRelease();}
+ void iscLearn(){if(actuator!=null)actuator.requestLearn();}
+ boolean iscPrepareEnter(long now,String stag){return actuator!=null&&actuator.prepareEnter(now,stag);}
+ IscActuatorPlan.Snapshot iscSnapshot(long now){return actuator==null?null:actuator.snapshot(now);}
  void beforeSend(String cmd,long now){if(actuator!=null)actuator.beforeSend(cmd,now);}
  void transportLost(String reason){if(actuator!=null)actuator.transportLost(reason);}
  String summary(){return actuator!=null?actuator.summary():isc!=null?isc.summary():"";}

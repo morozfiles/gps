@@ -81,11 +81,8 @@ final class DirectObd {
     if(IscActuatorPlan.ENTER.equals(cmd)){
      android.content.SharedPreferences p=ctx.getSharedPreferences("lpg",0);
      if(!p.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,true).commit()){fail("Не удалось записать защитный флаг; C3 не отправлен");return;}
-     // Recheck the stop request and age of the petrol sample immediately before activation.
-     long at=p.getLong("stag_at",0),now=SystemClock.elapsedRealtime();
-     if(at<=0||now-at<0||now-at>3000||!p.getString("stag_latest","").startsWith("БЕНЗИН •"))
-      diagnostic.requestStop("Бензиновый режим STAG не подтверждён перед C3");
-     if(!cmd.equals(diagnostic.command())){
+     // Recheck manual conditions, STAG, timeout and cancellation before sending.
+     if(!diagnostic.iscPrepareEnter(SystemClock.elapsedRealtime(),stagSample(p))){
       p.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,false).commit();
       pending=null;sendNext();return;
      }
@@ -123,19 +120,24 @@ final class DirectObd {
   int end=buffer.indexOf(">");if(end<0)return;
   processReply(buffer.substring(0,end));
  }
- private void processReply(String reply){
-  if(closed||pending==null)return;
-  String cmd=pending;pending=null;buffer.setLength(0);
-  if(diagnostic!=null){
-   android.content.SharedPreferences p=ctx.getSharedPreferences("lpg",0);
+ private static String stagSample(android.content.SharedPreferences p){
    long now=SystemClock.elapsedRealtime(),at=p.getLong("stag_at",0);
    String stag=at>0&&now-at>=0&&now-at<=3000?
     "STAG age="+(now-at)+"ms "+p.getString("stag_latest","").replace('\n',';')+
     " petrol_lph="+Double.longBitsToDouble(p.getLong("petrol_live_lph",Double.doubleToLongBits(Double.NaN))):
     "STAG no fresh sample";
    stag+=" petrol_profile=MD319791 petrol_factor="+PetrolModel.configuredMultiplier(Double.longBitsToDouble(p.getLong("petrol_factor",Double.doubleToLongBits(1))));
+   return stag;
+ }
+ private void processReply(String reply){
+  if(closed||pending==null)return;
+  String cmd=pending;pending=null;buffer.setLength(0);
+  if(diagnostic!=null){
+   android.content.SharedPreferences p=ctx.getSharedPreferences("lpg",0);
+   long now=SystemClock.elapsedRealtime();
+   String stag=stagSample(p);
    diagnostic.accept(cmd,reply,now,stag);
-   if(diagnostic.releaseVerified())p.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,false).commit();
+   if(diagnostic.releaseVerified()&&p.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false))p.edit().putBoolean(IscActuatorPlan.RELEASE_REQUIRED,false).commit();
    if("TIMEOUT".equals(reply)){fail("Нет приглашения ELM; диагностика прервана");return;}
    long delay=diagnostic.nextDelayMillis();
    if(delay>150)state="Vgate "+transport+" • "+diagnostic.stage()+" • ожидание";
