@@ -2826,6 +2826,7 @@ class GoogleDrMapActivity:Activity() {
             // On guidance start, the route odometer provides the position.
             var visible=if(active)raw else manualPreviewFix(now)?:raw?:approximate
             var markerVisible:State.NavFix?=visible
+            var returningGps=false
             var estimated=visible?.source?.startsWith("Примерно")==true
             if(active && route!=null){
                 refreshRestoredTurns(raw,now)
@@ -2843,6 +2844,8 @@ class GoogleDrMapActivity:Activity() {
                     // spoofed fix far away from the selected road geometry.
                     (BuildConfig.FYT7870_HEAD_UNIT || manualOrigin==null || route.progress(
                         RoutingEngine.Point(raw.lat,raw.lon)).lateralMeters<=150.0)
+                returningGps=BuildConfig.FYT7870_HEAD_UNIT && gnssTrusted &&
+                    !guidanceGpsTrusted && motionTarget!=null
                 if(gnssTrusted && raw!=null)tracker.alignWithValidatedGps(raw,gpsSpeed)
                 if(BuildConfig.FYT7870_HEAD_UNIT){
                     if(guidanceGpsTrusted!=gnssTrusted){
@@ -2865,10 +2868,10 @@ class GoogleDrMapActivity:Activity() {
                 // Do not block real navigation when OBD is disconnected:
                 // the inertial cursor cannot advance without live OBD.
                 visible=if(gnssTrusted && raw!=null)
-                    snapAcceptedGps(raw,route) else projected?:raw
+                    (if(returningGps)raw else snapAcceptedGps(raw,route)) else projected?:raw
                 estimated=!gnssTrusted
                 markerVisible=visible?.let{
-                    responsiveMarkerFix(it,route,now,gnssTrusted,
+                    if(returningGps)it else responsiveMarkerFix(it,route,now,gnssTrusted,
                         if(gnssTrusted)raw?.bearing else null)
                 }
                 if(visible!=null){
@@ -2944,6 +2947,10 @@ class GoogleDrMapActivity:Activity() {
                         .rotation(displayHeading!!.toFloat()).zIndex(12f)
                         .title("Автомобиль"))
                 }else{
+                    if(returningGps){
+                        cancelCarAnimation()
+                        car?.position=p
+                    }
                     animateCarMarker(p,displayHeading!!.toFloat())
                 }
                 car?.title=when {
@@ -2957,7 +2964,7 @@ class GoogleDrMapActivity:Activity() {
                 }
             }
             updateFytNotices()
-            handler.postDelayed(this,350L)
+            handler.postDelayed(this,if(active && BuildConfig.FYT7870_HEAD_UNIT)200L else 350L)
         }
     }
     override fun onResume(){
@@ -3069,7 +3076,11 @@ internal class RouteOdometer {
         val match=match(fix,fix.bearing.takeIf{(gpsKmh?:0.0)>=5.0})?:return
         if(match.lateralMeters>max(40.0,fix.accuracy*1.6))return
         // One GPS sample can correct a small error, not skip a ramp or loop.
-        distance=(distance+(match.alongMeters-distance).coerceIn(-15.0,15.0))
+        // The cursor has already integrated OBD up to lastTime. Compare
+        // against a GPS projection at that same instant, never add the gap twice.
+        val lag=if(BuildConfig.FYT7870_HEAD_UNIT && lastTime-fix.elapsedMs in 0L..1200L)
+            State.fytMotion.advance(fix.elapsedMs,lastTime) else 0.0
+        distance=(distance+(match.alongMeters+lag-distance).coerceIn(-15.0,15.0))
             .coerceIn(0.0,lengths.lastOrNull()?:0.0)
         correctionRemainingMeters=0.0
         yaw=0.0
@@ -3154,6 +3165,8 @@ internal class RouteOdometer {
                 candidate.accuracy !in 1f..150f)continue
             if(candidate.source!="GPS" && candidate.source!="Wi-Fi/сеть")continue
             if(candidate.source=="GPS" && candidate.accuracy>50f)continue
+            if(BuildConfig.FYT7870_HEAD_UNIT && candidate.source=="GPS" &&
+                (State.dr || now-candidate.elapsedMs>FytGpsFailover.timeoutMs(obd,true)))continue
             val matched=project(candidate.lat,candidate.lon)?:continue
             val along=matched.first
             val lateral=matched.second

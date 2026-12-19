@@ -1,5 +1,5 @@
 name: Build FYT navigator
-run-name: FYT Navigator 0.13.51 (Places build fix)
+run-name: FYT Navigator 0.13.52 (GPS and DR handoff)
 on:
   push:
     branches: [fyt-obd-share]

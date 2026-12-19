@@ -62,6 +62,7 @@ class DeadReckoner {
     }
 }
 object State {
+    internal val fytMotion=FytMotionHistory()
     /** Only values calculated by DeadReckoner are written here.
      * No LocationManager/GPS or Google Fused locations are ever plotted.
      * In-memory trail is intentionally cleared at the start of a new DR run.
