@@ -433,7 +433,7 @@ public final class MainActivity extends Activity {
        fuelDiagnostic=null;if(progress.isShowing())progress.dismiss();
        if(isFinishing()||isDestroyed())return;
        if(saved==null){
-        else toast(error);return;
+        toast(error);return;
        }
        new AlertDialog.Builder(this).setTitle("Журнал диагностики")
         .setMessage((error.isEmpty()?"Проверка завершена":error)+(summary.isEmpty()?"":"\n\n"+summary)+"\nDownload/"+saved.name)
