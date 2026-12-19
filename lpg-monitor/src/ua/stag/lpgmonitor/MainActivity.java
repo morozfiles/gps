@@ -30,9 +30,9 @@ public final class MainActivity extends Activity {
  private Button button(LinearLayout parent,String s){Button b=new Button(this);b.setText(s);parent.addView(b);return b;}
  private EditText number(LinearLayout parent,String hint){EditText e=new EditText(this);e.setHint(hint);e.setInputType(8194);e.setSingleLine(true);parent.addView(e);return e;}
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
- @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
+ @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.prepareUpdate(this,prefs,false);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.66",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.67",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -90,6 +90,7 @@ public final class MainActivity extends Activity {
    new AlertDialog.Builder(this).setMessage("Для GPS сразу после загрузки Android может требовать доступ к геолокации «Разрешать всегда». Это необязательно: без него останутся OBD и навигатор. Разрешение меняется только вами в настройках Android.").setNegativeButton("Отмена",null).setPositiveButton("Настройки",(d,w)->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));}catch(Exception ex){toast("Откройте разрешения приложения вручную");}}).show();
   });
   telemetry=label(details,"Нет телеметрии",17);
+  button(details,"Переподключить STAG").setOnClickListener(v->reconnectStag());
   button(details,"Сохранить журнал STAG в Download (TXT)").setOnClickListener(v->exportJournal(false));
   button(details,"Поделиться журналом STAG (TXT)").setOnClickListener(v->exportJournal(true));
   label(details,"Бензин: MD319791 • 230 см³/мин при 3 бар • номинальная поправка давления +5,4% (оценка)",14);
@@ -109,7 +110,7 @@ public final class MainActivity extends Activity {
   button(details,"Рассчитать и калибровать расход газа").setOnClickListener(v->calibrateFill());
   refresh();
  }
- @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);ClockGuardService.ensure(this);KloPrices.refresh(prefs);restoreRequested();if(fuelDiagnostic==null&&prefs.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false))showIscRecovery();}
+ @Override protected void onStart(){super.onStart();visible=true;ui.removeCallbacks(refreshTask);ui.post(refreshTask);restoreRequested();ClockGuardService.ensure(this);KloPrices.refresh(prefs);if(fuelDiagnostic==null&&prefs.getBoolean(IscActuatorPlan.RELEASE_REQUIRED,false))showIscRecovery();}
  @Override protected void onStop(){if(fuelDiagnostic!=null)fuelDiagnostic.cancel();visible=false;ui.removeCallbacks(refreshTask);if(obdPicker!=null){obdPicker.close();obdPicker=null;}super.onStop();}
  private void openGateway(boolean start){
   if(ObdMonitorService.active||StagMonitorService.active){toast("Сначала отключите всё");return;}
@@ -169,12 +170,14 @@ public final class MainActivity extends Activity {
   startMode(mode,mac);
  }
  @Override public void onRequestPermissionsResult(int request,String[] p,int[] results){super.onRequestPermissionsResult(request,p,results);if(request==52){showGateway(pickerForStart);return;}if(request!=51)return;int mode=pendingMode;String mac=pendingMac;pendingMode=-1;pendingMac=null;for(int r:results)if(r!=PackageManager.PERMISSION_GRANTED){toast("Часть источников недоступна: разрешения не предоставлены");break;}if(mode>=0&&visible)startMode(mode,mac);}
- private void restoreRequested(){
-  if(!prefs.getBoolean("resume_requested",false))return;
+ private void restoreRequested(){BootStart.restore(this,prefs,false);}
+ private void reconnectStag(){
+  if(fuelDiagnostic!=null){toast("Сначала заверши диагностику");return;}
+  if(!prefs.getBoolean("resume_requested",false)){choose();return;}
   try{
-   if(prefs.getBoolean("resume_speed",false)&&!ObdMonitorService.active)startForegroundService(new Intent(this,ObdMonitorService.class));
-   if(!StagMonitorService.active)startForegroundService(new Intent(this,StagMonitorService.class).putExtra("restore",true));
-  }catch(Exception e){toast("Восстановление: "+e.getClass().getSimpleName());}
+   startForegroundService(new Intent(this,StagMonitorService.class).setAction(StagMonitorService.RECONNECT));
+   toast("Переподключение STAG • дождись завершения текущего сеанса");
+  }catch(RuntimeException ex){toast("STAG • "+ex.getClass().getSimpleName());}
  }
  private void startMode(int mode,String mac){
   prefs.edit().putInt("last_boot_count",BootStart.boot(this)).putBoolean("resume_requested",true).putBoolean("resume_speed",mode!=2).commit();

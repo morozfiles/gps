@@ -11,6 +11,14 @@ import java.util.concurrent.*;
 public final class StagMonitorService extends Service {
  static volatile boolean active=false;
  static final String STOP="STOP_STAG",CHANNEL="lpg_stag",JOURNAL="last-stag.txt";
+ static final String RECONNECT="RECONNECT_STAG";
+ private volatile boolean reconnect;
+ private java.lang.Process finishing;
+ private Thread finishingData,finishingStatus;
+ private boolean finished(){
+  return ResumePolicy.localClosed(finishing==null||!finishing.isAlive(),
+   finishingData!=null&&finishingData.isAlive(),finishingStatus!=null&&finishingStatus.isAlive());
+ }
  private volatile boolean stop,ready,broken,paused;
  private boolean restartRequested;
  private long retryDeadline;
@@ -140,6 +148,7 @@ public final class StagMonitorService extends Service {
  private Set<String> usb(){try{UsbManager m=getSystemService(UsbManager.class);if(m==null)return null;Set<String> a=new HashSet<>();for(UsbDevice d:m.getDeviceList().values())a.add(d.getDeviceName()+":"+d.getVendorId()+":"+d.getProductId());return a;}catch(Exception e){return null;}}
  private void guard()throws IOException{
   if(stop||!prefs.getBoolean("resume_requested",false))throw new InterruptedIOException("STOP");
+  if(reconnect)throw new InterruptedIOException("Переподключение STAG");
   if(!interactive()||wakeGeneration!=sessionGeneration)throw new InterruptedIOException("Сон/пробуждение магнитолы");
   Set<String> current=usb();
   if(initialUsb==null||current==null||!current.containsAll(initialUsb))throw new IOException("USB изменился — STAG остановлен");
@@ -152,7 +161,14 @@ public final class StagMonitorService extends Service {
    stopService(new Intent(this,ObdMonitorService.class));if(!active)stopSelf();return START_NOT_STICKY;
   }
   if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
-  if(active){if(stop)restartRequested=true;return START_STICKY;}
+  if(active){
+   if(stop)restartRequested=true;
+   else if(intent!=null&&RECONNECT.equals(intent.getAction()))reconnect=true;
+   return START_STICKY;
+  }
+  reconnect=false;
+  BootStart.prepareUpdate(this,prefs,false);
+  if(!prefs.getBoolean("resume_requested",false)){stopSelf();return START_NOT_STICKY;}
   restartRequested=false;
   retryDeadline=0;connectionAttempt=0;bootReadyAt=0;
   restoreTotals();
@@ -180,6 +196,8 @@ public final class StagMonitorService extends Service {
   }
   latest=prefs.getString("stag_latest","");
   if(intent!=null&&intent.getBooleanExtra("boot",false))bootReadyAt=SystemClock.elapsedRealtime()+12000;
+  long settle=ResumePolicy.settleUntil(SystemClock.elapsedRealtime(),prefs.getLong(BootStart.SETTLE,0));
+  bootReadyAt=Math.max(bootReadyAt,settle);
   prefs.edit().remove("stag_at").remove("stag_rate").commit();
   paused=!interactive();
   IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);filter.addAction(Intent.ACTION_SCREEN_ON);
@@ -189,7 +207,8 @@ public final class StagMonitorService extends Service {
   PendingIntent open=PendingIntent.getActivity(this,72,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("LPG • чтение STAG").setContentText("Фоновая телеметрия, только чтение").setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Стоп STAG",pi).build()).build();
   startForeground(71,n);active=true;stop=false;
-  publish("Подключение STAG",false);
+  if(settle>0)retryStatus("Обновление • ожидаем освобождения STAG",bootReadyAt);
+  else publish("Подключение STAG",false);
   worker=new Thread(this::supervise,"LPG-STAG");worker.start();return START_STICKY;
  }
  private static String load(InputStream in)throws IOException{try(InputStream i=in;ByteArrayOutputStream b=new ByteArrayOutputStream()){byte[] buf=new byte[4096];int n;while((n=i.read(buf))!=-1)b.write(buf,0,n);return b.toString("UTF-8");}}
@@ -249,11 +268,26 @@ public final class StagMonitorService extends Service {
     long currentClock=sleepClock(),generation=wakeGeneration;
     if(generation!=seenWake||ResumePolicy.slept(clock,currentClock)||(wasAsleep&&awake)){
      failures=0;blocked=false;probeUsed=false;retryAt=0;retryDeadline=0;seenWake=generation;model.discontinuity();trip.discontinuity();
-     if(awake){if(wasAsleep||ResumePolicy.slept(clock,currentClock))finishJourneyOnSleep();bootReadyAt=SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS;retryStatus("Пробуждение • ожидаем готовность Bluetooth",bootReadyAt);}
+     if(awake){if(wasAsleep||ResumePolicy.slept(clock,currentClock))finishJourneyOnSleep();bootReadyAt=Math.max(bootReadyAt,SystemClock.elapsedRealtime()+ResumePolicy.WAKE_SETTLE_MS);retryStatus("Пробуждение • ожидаем готовность Bluetooth",bootReadyAt);}
     }
     clock=currentClock;wasAsleep=!awake;
     if(!ResumePolicy.shouldRun(!stop&&prefs.getBoolean("resume_requested",false),awake)){retryDeadline=0;publish("Сон магнитолы • чтение приостановлено",false);Thread.sleep(1000);continue;}
     if(SystemClock.elapsedRealtime()<bootReadyAt){Thread.sleep(500);continue;}
+    if(finishing!=null||finishingData!=null||finishingStatus!=null){
+     if(!finished()){Thread.sleep(500);continue;}
+     finishing=null;finishingData=finishingStatus=null;
+     localExitVerified=true;
+     blocked=stopReason.contains("DIFFERENT_BLINK");
+     retryAt=SystemClock.elapsedRealtime()+("TARGET_RELEASE_UNVERIFIED".equals(releaseState)?
+       ResumePolicy.UNVERIFIED_RELEASE_COOLDOWN_MS:ResumePolicy.COOLDOWN_MS);
+     if(!blocked)retryStatus("STAG • предыдущий сеанс завершён",retryAt);
+    }
+    if(reconnect){
+     reconnect=false;
+     if(!blocked&&!"TARGET_RELEASE_UNVERIFIED".equals(releaseState)){
+      failures=0;retryAt=0;
+     }
+    }
     if(blocked){Thread.sleep(1000);continue;}
     if(SystemClock.elapsedRealtime()<retryAt){Thread.sleep(500);continue;}
     if(failures>=ResumePolicy.MAX_FAILURES)failures=0;
@@ -262,6 +296,7 @@ public final class StagMonitorService extends Service {
     if(stop||!prefs.getBoolean("resume_requested",false))break;
     sessionGeneration=beforeWake;sessionRunning=true;
     retryDeadline=0;connectionAttempt++;
+    if(prefs.contains(BootStart.SETTLE))prefs.edit().remove(BootStart.SETTLE).apply();
     publish("STAG • подключение • попытка №"+connectionAttempt,false);
     logAttempt();
     int framesBefore=model.total.frames;
@@ -285,7 +320,8 @@ public final class StagMonitorService extends Service {
     }else if(ResumePolicy.retry(failures,blocked)){
      retryAt=SystemClock.elapsedRealtime()+ResumePolicy.delay(failures);
      retryStatus(retryMessage()+" • №"+connectionAttempt,retryAt);
-    }else if(blocked)publish(stopReason+" • автоматический повтор заблокирован до безопасного восстановления",false);
+    }else if(!localExitVerified)publish("STAG • ожидаю завершения предыдущего соединения",false);
+    else if(blocked)publish(stopReason+" • автоматический повтор заблокирован до безопасного восстановления",false);
     else {retryAt=SystemClock.elapsedRealtime()+ResumePolicy.COOLDOWN_MS;retryStatus(retryMessage()+" • №"+connectionAttempt,retryAt);}
    }
   }catch(InterruptedException ignored){Thread.currentThread().interrupt();}
@@ -372,7 +408,8 @@ public final class StagMonitorService extends Service {
    if(p!=null){try{exited=p.waitFor(22000,TimeUnit.MILLISECONDS);if(!exited){p.destroy();exited=p.waitFor(2000,TimeUnit.MILLISECONDS);}}catch(Exception ignored){}}
    bridge=null;
    try{if(data!=null)data.join(1000);if(err!=null)err.join(1000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
-   localExitVerified=exited&&(data==null||!data.isAlive())&&(err==null||!err.isAlive());
+   localExitVerified=ResumePolicy.localClosed(exited,data!=null&&data.isAlive(),err!=null&&err.isAlive());
+   if(!localExitVerified){finishing=p;finishingData=data;finishingStatus=err;}
    if(!localExitVerified)stopReason+=" • завершение процесса не подтверждено";
    if(!bridgeStatus.isEmpty())stopReason+=" • "+bridgeStatus;
    if(releaseState.equals("TARGET_RELEASE_UNVERIFIED"))stopReason+=" • Novacar: отключение не подтверждено";
@@ -381,7 +418,7 @@ public final class StagMonitorService extends Service {
    try(FileOutputStream log=openFileOutput(JOURNAL,MODE_APPEND)){String events;synchronized(releaseLog){events=releaseLog.toString();}log.write(("\n=== STAG RELEASE ===\n"+events+"BRIDGE_STATUS="+bridgeStatus+"\nSTOP_REASON="+stopReason+"\n"+releaseInfo+"\nLOCAL_EXIT_VERIFIED="+localExitVerified+"\n").getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}
    prefs.edit().putString("release_state",releaseInfo).apply();
    publish(stopReason+" • "+releaseInfo,false);
-   if(!localExitVerified)stopReason+=" • повтор заблокирован до проверки соединения";
+   if(!localExitVerified)stopReason+=" • ожидаю завершения процесса STAG";
   }
  }
  @Override public void onDestroy(){if(sessionRunning)holdCleanupWake();stop=true;if(receiverRegistered){unregisterReceiver(screen);receiverRegistered=false;}if(!sessionRunning)releaseCleanupWake();super.onDestroy();}

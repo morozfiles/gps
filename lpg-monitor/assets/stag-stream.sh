@@ -197,6 +197,9 @@ target_disconnected(){
 cleanup(){
  [ "$closing" = 0 ] || return
  closing=1
+ # Android can remove the APK process (and stderr reader) during replacement.
+ # Keep cleanup alive until the owned socket and guard have been released.
+ trap '' HUP INT TERM PIPE
  released=0; sent=0; slot=; ownerpid=
  current_blink=$(blink_identity)
  if [ -n "$current_blink" ] && [ "$current_blink" != "$initial_blink" ]; then
@@ -268,7 +271,7 @@ cleanup(){
  else echo TARGET_CONNECTION_NOT_CONFIRMED >&2; fi
 }
 trap cleanup EXIT
-trap 'exit 2' HUP INT TERM
+trap 'exit 2' HUP INT TERM PIPE
 mkfifo "$lock/input" || exit 1
 : > "$lock/log"
 logcat -v threadtime -T 1 -e 'spp_socket_on_data.*(connect succeed|spp Connected)|on_spp_connected|on_spp_disconnected|ON_BLINK_SPP_DISCONNECT|Disconnecting SPP|SPP_DISCONNECT_IND' -s blink </dev/null > "$lock/log" 2>/dev/null 9>&- & capture=$!
@@ -305,5 +308,6 @@ while IFS= read -r -t 10 cmd; do
  *) exit 1 ;;
  esac
 done
-echo CONTROL_EOF_OR_TIMEOUT >&2
+# No Java control channel remains to collect status after an APK replacement.
+exec 2>/dev/null
 exit 1

@@ -2,6 +2,18 @@ package ua.stag.lpgmonitor;
 public final class ResumePolicyTest{
  static void check(boolean b){if(!b)throw new AssertionError();}
  public static void main(String[] args){
+  check(ResumePolicy.resumeAfterUpdate(true,7,7,false));
+  check(!ResumePolicy.resumeAfterUpdate(false,7,7,true));
+  check(!ResumePolicy.resumeAfterUpdate(true,7,8,false));
+  check(ResumePolicy.resumeAfterUpdate(true,7,8,true));
+  check(ResumePolicy.resumeAfterUpdate(true,-1,-1,false));
+  check(ResumePolicy.settleUntil(1000,13000)==13000);
+  check(ResumePolicy.settleUntil(13000,13000)==0);
+  check(ResumePolicy.settleUntil(1000,2000000)==0);
+  check(!ResumePolicy.localClosed(false,false,false));
+  check(!ResumePolicy.localClosed(true,true,false));
+  check(!ResumePolicy.localClosed(true,false,true));
+  check(ResumePolicy.localClosed(true,false,false));
   check(ResumePolicy.shouldRun(true,true));check(!ResumePolicy.shouldRun(false,true));check(!ResumePolicy.shouldRun(true,false));
   check(!ResumePolicy.slept(0,100));check(ResumePolicy.slept(500,2500));
   check(ResumePolicy.retry(1,false));check(!ResumePolicy.retry(4,false));check(!ResumePolicy.retry(0,true));
