@@ -43,6 +43,19 @@ public final class FuelDiagnosticPlanTest{
   System.out.println("PASS: OBD + Mitsubishi A0, checksum, bounded raw fallback, factory search table/guards");
  }
  static void testMcd(){
+  {
+   FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD_RUN);
+   check(p.mcd()&&p.guided()&&"ATZ".equals(p.command()));
+   p.beginCapture();
+   StringBuilder b=new StringBuilder("01 40 38 19 00 7C");
+   p.sample(b,100,"partial");check(p.remaining(100,0)==19900);
+   b.append(" C1 C4 00 83 00 00 00 00 16\r\n");
+   p.sample(b,200,"paired");check(p.remaining(200,0)==120000);
+   check(p.step(20199)==0&&p.step(20200)==1&&p.step(120200)==5);
+   check(p.remaining(120200,0)==0);
+   b.append(b.toString());p.sample(b,6200,"steady");p.sample(b,6300,"duplicate");
+   check(p.report().contains("q=124")&&p.report().contains("124.00 • n=1")&&!p.report().contains("duplicate"));
+  }
   String frame="01 00 00 00 01 17 00 00 00 00 00 00 00 00 19";
   check(FuelDiagnosticPlan.mcdQuantity(frame)==279);
   check(FuelDiagnosticPlan.mcdQuantity(frame.replace("19","18"))==-1);

@@ -20,7 +20,7 @@ final class DirectObd {
  boolean isClosed(){return closed;} long sampleTime(){return stamp;}
  String epoch(){return epoch;} double metres(){return metres;} long gaps(){return gaps;}
  double speed(){return !closed&&stamp>0&&SystemClock.elapsedRealtime()-stamp<=3500?speed:Double.NaN;}
- String state(){return state;}
+ String state(){return diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)?diagnostic.prompt(SystemClock.elapsedRealtime()):state;}
  boolean startDiagnostic(String mac,String selectedTransport,FuelDiagnosticPlan plan){diagnostic=plan;return start(mac,selectedTransport);}
  boolean start(String mac,String selectedTransport){
   try{
@@ -92,15 +92,18 @@ final class DirectObd {
    byte[] bytes=(cmd+"\r").getBytes(StandardCharsets.US_ASCII);
    if(!write(bytes))return;
    boolean monitor=diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(cmd);
-   h.postDelayed(()->{
+   if(monitor)diagnostic.beginCapture();
+   h.postDelayed(new Runnable(){public void run(){
     if(closed||pending==null||requestId!=id)return;
     if(!monitor){processReply("TIMEOUT");return;}
+    long left=diagnostic.remaining(SystemClock.elapsedRealtime(),lastSent);
+    if(left>0){h.postDelayed(this,left);return;}
     // ELM monitor mode is stopped by one CR, not an ECU request.
     if(!write(new byte[]{13}))return;
     h.postDelayed(()->{
      if(!closed&&pending!=null&&requestId==id)processReply(buffer.toString()+"\nMONITOR_STOP_TIMEOUT");
     },2500);
-   },monitor?20000:ElmSpeedProtocol.COMMAND_TIMEOUT);
+   }},monitor?20000:ElmSpeedProtocol.COMMAND_TIMEOUT);
   }catch(Exception e){fail("Ошибка запроса OBD");}
  }
  private boolean write(byte[] bytes){
@@ -117,6 +120,7 @@ final class DirectObd {
  private void feed(byte[] data){
   if(closed||pending==null)return;buffer.append(new String(data,StandardCharsets.US_ASCII).replace("\u0000",""));
   if(buffer.length()>(diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending)?65536:4096)){fail("Переполнение ответа OBD");return;}
+  if(diagnostic!=null&&diagnostic.mcd()&&"ATMA".equals(pending))diagnostic.sample(buffer,SystemClock.elapsedRealtime(),stagSample(ctx.getSharedPreferences("lpg",0)));
   int end=buffer.indexOf(">");if(end<0)return;
   processReply(buffer.substring(0,end));
  }

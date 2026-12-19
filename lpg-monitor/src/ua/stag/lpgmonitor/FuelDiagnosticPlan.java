@@ -30,8 +30,10 @@ final class FuelDiagnosticPlan {
   actuator=IscActuatorPlan.MODE.equals(mode)?new IscActuatorPlan():null;
   if(isc!=null||actuator!=null)return;
   if(mode==null){setupObd();return;}
-  if(MCD.equals(mode)){
-   report.append("MCD broadcast experiment: ROM 88460011; slow init 0x10; suspected 15625 baud (BRR 0x1F vs ISO 9141 0x2F). ISO 9141-2 then KWP slow init if no confirmed frames. Passive monitor 20 s per attempt, ATBD/ATKW retained (not proof of wire data). No ECU write, no actuator test. Quantity scale and original 88460009 compatibility unverified.\n");
+  if(mcd()){
+   report.append("MCD mode="+mode+"; RX timestamps in ms; STAG latest at reception; phase labels are prompts only.\n");
+   if(guided())for(int i=0;i<STEPS.length;i++)report.append("STEP "+(i+1)+" "+STEPS[i]+"\n");
+   report.append("MCD broadcast experiment: ROM 88460011; slow init 0x10; suspected 15625 baud (BRR 0x1F vs ISO 9141 0x2F). ISO 9141-2 then KWP slow init if no confirmed frames. Wait for data up to 20 s, ATBD/ATKW retained (not proof of wire data). No ECU write, no actuator test. Quantity scale and original 88460009 compatibility unverified.\n");
    setupMcd(3);return;
   }
   if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode)&&!PETROL_CANDIDATES.equals(mode)&&!FACTORY_PULSE.equals(mode))throw new IllegalArgumentException("search mode");
@@ -40,7 +42,46 @@ final class FuelDiagnosticPlan {
   if(factoryPulse())report.append("ROM 88460011 hypothesis: A029/2A = corrected electrical pulse (us); A079 = low byte of voltage compensation. Invert ROM correction table; no MCD quantity units verified, no changes to live consumption.\n");
   setupSearchHandshake();
  }
- boolean mcd(){return MCD.equals(searchMode);}
+  static final String MCD_RUN="MCD_RUN";
+ private static final String[] STEPS={"Бензин • холостой ход, обогрев выключен","Бензин • включи обогрев заднего стекла, холостой ход","Выключи обогрев • плавно подними до 1500 об/мин","Бензин • плавно подними до 2000 об/мин","Отпусти педаль • вернись на холостой ход","На холостом ходу переключись на газ, если доступен"};
+ private long firstFrame=-1;
+ private int cursor,paired;
+ private final long[] sums=new long[STEPS.length];
+ private final int[] counts=new int[STEPS.length];
+ boolean guided(){return MCD_RUN.equals(searchMode);}
+ boolean mcd(){return MCD.equals(searchMode)||guided();}
+ void beginCapture(){cursor=0;firstFrame=-1;}
+ int step(long now){return guided()?(int)Math.min(STEPS.length-1,Math.max(0,now-firstFrame)/20000):0;}
+ long remaining(long now,long sent){
+  if(!guided()||firstFrame<0)return 20000-(now-sent);
+  return STEPS.length*20000L-(now-firstFrame);
+ }
+ String prompt(long now){
+  if(firstFrame<0)return "Ожидание первого кадра MCD";
+  if(!guided())return "Зажигание включено • двигатель заглушен\nКадров MCD: "+paired;
+  int i=step(now);long left=(i+1)*20000L-(now-firstFrame);
+  if(left<=0)return "Завершение • холостой ход";
+  return "Этап "+(i+1)+" из "+STEPS.length+" • ещё "+((left+999)/1000)+" с\n"+STEPS[i]+"\nКадров MCD: "+paired;
+ }
+ // ELM lines may span multiple BLE notifications. Timestamp the terminating delimiter.
+ void sample(StringBuilder data,long now,String stag){
+  for(int k=cursor;k<data.length();k++){
+   char c=data.charAt(k);if(c!='\r'&&c!='\n'&&c!='>')continue;
+   String line=data.substring(cursor,k).trim();cursor=k+1;
+   int q=mcdQuantity(line);if(q<0)continue;
+   if(firstFrame<0)firstFrame=now;
+   int i=step(now);paired++;
+   long dt=now-firstFrame;
+   report.append("MCD_RX ms=").append(now).append(" dt=").append(dt).append(" step=").append(i+1)
+    .append(" q=").append(q).append(" raw=").append(line).append(" | ").append(stag).append('\n');
+   if(!guided()||dt>=i*20000L+5000&&dt<(i+1)*20000L){counts[i]++;sums[i]+=q;}
+  }
+ }
+ String mcdSummary(){
+  StringBuilder b=new StringBuilder("Кадров MCD: ").append(mcdFrames).append(". Среднее в сырых единицах");
+  for(int i=0;i<(guided()?STEPS.length:1);i++)b.append("\n").append(i+1).append(". ").append(counts[i]==0?"—":String.format(Locale.ROOT,"%.2f",sums[i]/(double)counts[i])).append(" • n=").append(counts[i]);
+  return b.toString();
+ }
  static int mcdQuantity(String line){
   String hex=line.toUpperCase(Locale.ROOT).replaceAll("\\s+","");
   if(!hex.matches("01[0-9A-F]{28}"))return -1;
@@ -83,7 +124,7 @@ final class FuelDiagnosticPlan {
   if(!cmd.equals("ATZ")&&!cmd.equals("ATKW")&&!cmd.equals("ATBD")&&!cmd.equals("ATPC")&&(!upper.contains("OK")||upper.contains("ERROR"))){
    stopSearch("Команда "+cmd+" не подтверждена; журнал сохранён");return;
   }
-  if("ATSI".equals(cmd))stage="MCD: 15625 бод / SP"+mcdProtocol+" / пассивный приём (20 секунд)";
+  if("ATSI".equals(cmd))stage="MCD: 15625 бод / SP"+mcdProtocol+" / ожидание данных";
   if(queue.isEmpty()){
    if(mcdFrames==0&&mcdProtocol==3){
     report.append("MCD_FALLBACK: no validated frames in ISO 9141-2; try KWP slow init\n");
@@ -122,7 +163,7 @@ final class FuelDiagnosticPlan {
  IscActuatorPlan.Snapshot iscSnapshot(long now){return actuator==null?null:actuator.snapshot(now);}
  void beforeSend(String cmd,long now){if(actuator!=null)actuator.beforeSend(cmd,now);}
  void transportLost(String reason){if(actuator!=null)actuator.transportLost(reason);}
- String summary(){return actuator!=null?actuator.summary():isc!=null?isc.summary():factoryPulse()?"Согласованных MUT замеров: "+pulseValid+"/"+pulseTotal+". Расход не изменён.":"";}
+ String summary(){if(mcd())return mcdSummary();return actuator!=null?actuator.summary():isc!=null?isc.summary():factoryPulse()?"Согласованных MUT замеров: "+pulseValid+"/"+pulseTotal+". Расход не изменён.":"";}
  private void stopSearch(String reason){failure=reason;queue.clear();done=true;}
  private void startSearchPass(){
   searchPass++;searchDone=0;queue.clear();
@@ -322,5 +363,5 @@ final class FuelDiagnosticPlan {
    }else setupA0();
   }
  }
- String report(){if(actuator!=null)return actuator.report();if(isc!=null)return isc.report();if(mcd())return report.toString()+"\nMCD valid frames="+mcdFrames+"; complete="+(done&&failure.isEmpty())+"; failure="+failure+"\n";return report.toString()+"\nOBD valid replies="+obdResponses+"; MUT valid replies="+mutResponses+"; MUT A0 valid replies="+a0Responses+"; complete="+(done&&failure.isEmpty())+"\n"+(searchMode==null?"":"SEARCH mode="+searchMode+"; pass="+searchPass+"; attempts="+searchReadAttempts+"; valid="+searchReadReplies+"; failure="+failure+"\n");}
+ String report(){if(actuator!=null)return actuator.report();if(isc!=null)return isc.report();if(mcd())return report.toString()+mcdSummary()+"\nMCD valid frames="+mcdFrames+"; complete="+(done&&failure.isEmpty())+"; failure="+failure+"\n";return report.toString()+"\nOBD valid replies="+obdResponses+"; MUT valid replies="+mutResponses+"; MUT A0 valid replies="+a0Responses+"; complete="+(done&&failure.isEmpty())+"\n"+(searchMode==null?"":"SEARCH mode="+searchMode+"; pass="+searchPass+"; attempts="+searchReadAttempts+"; valid="+searchReadReplies+"; failure="+failure+"\n");}
 }
