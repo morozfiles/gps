@@ -416,7 +416,7 @@ public final class MainActivity extends Activity {
  }
  private void confirmMcd(boolean guided){
   long stamp=prefs.getLong("stag_at",0),age=SystemClock.elapsedRealtime()-stamp;
-  if(guided()&&(stamp==0||age<0||age>3000)){
+  if(guided&&(stamp==0||age<0||age>3000)){
    new AlertDialog.Builder(this).setTitle("Нет свежих данных STAG")
     .setMessage("Для сравнения дождись показаний оборотов STAG на главном экране. Можно записать только MCD, если STAG недоступен.")
     .setNegativeButton("Вернуться",null).setPositiveButton("Продолжить",(d,i)->showMcdInstructions(true)).show();
