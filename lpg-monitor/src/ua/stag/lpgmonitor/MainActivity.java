@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
  private TextView tile(LinearLayout parent,String heading){LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER);panel.setPadding(14,20,14,20);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1f2b33);bg.setCornerRadius(18);panel.setBackground(bg);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(6,6,6,6);parent.addView(panel,lp);TextView h=label(panel,heading,16);h.setGravity(Gravity.CENTER);TextView v=label(panel,"—",36);v.setTextColor(GREEN);v.setGravity(Gravity.CENTER);return v;}
  @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("lpg",0);BootStart.checkNewBoot(this,prefs);if(prefs.getInt("gc_model",0)!=1){prefs.edit().remove("stag_rate").remove("stag_at").remove("stag_exposure").remove("stag_seconds").remove("stag_gaps").remove("stag_gas_seconds").remove("stag_frames").remove("stag_latest").remove("trip_exposure").remove("trip_metres").remove("trip_seconds").remove("trip_uncovered").putString("stag_state","STAG выключен").putInt("gc_model",1).apply();}
   ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(24,12,24,24);root.setBackgroundColor(0xff12181c);scroll.addView(root);setContentView(scroll);
-  label(root,"STAG LPG Monitor • 0.63",26).setTextColor(GREEN);
+  label(root,"STAG LPG Monitor • 0.64",26).setTextColor(GREEN);
   LinearLayout dash=new LinearLayout(this);dash.setOrientation(0);root.addView(dash);
   instant=tile(dash,"ГАЗ • МГНОВЕННЫЙ");mean=tile(dash,"ГАЗ • СРЕДНИЙ");gasTotal=tile(dash,"ГАЗ • ВСЕГО ЛИТРОВ");
   LinearLayout petrolDash=new LinearLayout(this);petrolDash.setOrientation(0);root.addView(petrolDash);
@@ -415,6 +415,16 @@ public final class MainActivity extends Activity {
    .setNegativeButton("Отмена",null).show();
  }
  private void confirmMcd(boolean guided){
+  long stamp=prefs.getLong("stag_at",0),age=SystemClock.elapsedRealtime()-stamp;
+  if(guided()&&(stamp==0||age<0||age>3000)){
+   new AlertDialog.Builder(this).setTitle("Нет свежих данных STAG")
+    .setMessage("Для сравнения дождись показаний оборотов STAG на главном экране. Можно записать только MCD, если STAG недоступен.")
+    .setNegativeButton("Вернуться",null).setPositiveButton("Продолжить",(d,i)->showMcdInstructions(true)).show();
+   return;
+  }
+  showMcdInstructions(guided);
+ }
+ private void showMcdInstructions(boolean guided){
   final String searchMode=guided?FuelDiagnosticPlan.MCD_RUN:FuelDiagnosticPlan.MCD;
   if(fuelDiagnostic!=null){toast("Диагностика уже выполняется");return;}
   String mac=prefs.getString("direct_mac","");
@@ -423,7 +433,7 @@ public final class MainActivity extends Activity {
    requestPermissions(new String[]{android.Manifest.permission.BLUETOOTH_CONNECT},53);
    toast("Разреши Bluetooth и повтори диагностику");return;
   }
-  String message="Только на открытом воздухе, машина неподвижна, селектор P, ручник. Закрой навигатор и другие OBD-программы. Оставь STAG включённым.\n\n"+(guided?"Прогрей двигатель, выбери бензин. Начни с холостого хода без нагрузки. Следуй подсказкам каждые 20 с. Плавно меняй обороты. Если не можешь выполнить этап, оставь холостой ход. При остановке теста отпусти педаль. Переключение топлива вручную.":"Включи зажигание, двигатель не запускай до завершения. Если ЭБУ молчит, дождись сохранения журнала.")+"\n\nТолько чтение. TXT сохранится в Download.";
+  String message="Только на открытом воздухе, машина неподвижна, селектор P, ручник. Закрой навигатор и другие OBD-программы. Оставь STAG включённым.\n\n"+(guided?"Прогрей двигатель, выбери бензин. Перед началом проверь, что STAG показывает текущие обороты. Начни с холостого хода без нагрузки. Следуй подсказкам каждые 20 с. Плавно меняй обороты. Если не можешь выполнить этап, оставь холостой ход. При остановке теста отпусти педаль. Переключение топлива вручную.":"Включи зажигание, двигатель не запускай до завершения. Если ЭБУ молчит, дождись сохранения журнала.")+"\n\nТолько чтение. TXT сохранится в Download.";
   new AlertDialog.Builder(this).setTitle("Диагностика MCD · 15 625 бод")
    .setMessage(message)
    .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,w)->{

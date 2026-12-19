@@ -45,7 +45,8 @@ final class FuelDiagnosticPlan {
   static final String MCD_RUN="MCD_RUN";
  private static final String[] STEPS={"Бензин • холостой ход, обогрев выключен","Бензин • включи обогрев заднего стекла, холостой ход","Выключи обогрев • плавно подними до 1500 об/мин","Бензин • плавно подними до 2000 об/мин","Отпусти педаль • вернись на холостой ход","На холостом ходу переключись на газ, если доступен"};
  private long firstFrame=-1;
- private int cursor,paired;
+ private int cursor,paired,freshStag;
+ private boolean currentStag;
  private final long[] sums=new long[STEPS.length];
  private final int[] counts=new int[STEPS.length];
  boolean guided(){return MCD_RUN.equals(searchMode);}
@@ -61,7 +62,7 @@ final class FuelDiagnosticPlan {
   if(!guided())return "Зажигание включено • двигатель заглушен\nКадров MCD: "+paired;
   int i=step(now);long left=(i+1)*20000L-(now-firstFrame);
   if(left<=0)return "Завершение • холостой ход";
-  return "Этап "+(i+1)+" из "+STEPS.length+" • ещё "+((left+999)/1000)+" с\n"+STEPS[i]+"\nКадров MCD: "+paired;
+  return "Этап "+(i+1)+" из "+STEPS.length+" • ещё "+((left+999)/1000)+" с\n"+STEPS[i]+"\nКадров MCD: "+paired+(currentStag?" • STAG подключён":" • нет свежих данных STAG");
  }
  // ELM lines may span multiple BLE notifications. Timestamp the terminating delimiter.
  void sample(StringBuilder data,long now,String stag){
@@ -71,6 +72,8 @@ final class FuelDiagnosticPlan {
    int q=mcdQuantity(line);if(q<0)continue;
    if(firstFrame<0)firstFrame=now;
    int i=step(now);paired++;
+   currentStag=stag.startsWith("STAG age=");
+   if(currentStag)freshStag++;
    long dt=now-firstFrame;
    report.append("MCD_RX ms=").append(now).append(" dt=").append(dt).append(" step=").append(i+1)
     .append(" q=").append(q).append(" raw=").append(line).append(" | ").append(stag).append('\n');
@@ -78,12 +81,18 @@ final class FuelDiagnosticPlan {
   }
  }
  String mcdSummary(){
-  StringBuilder b=new StringBuilder("Кадров MCD: ").append(mcdFrames).append(". Среднее в сырых единицах");
+  StringBuilder b=new StringBuilder("Кадров MCD: ").append(mcdFrames).append(" • со свежими данными STAG: ").append(freshStag);
+  if(guided()&&paired>0&&freshStag==0)b.append("\nНет данных STAG для сравнения");
+  b.append("\nСреднее в сырых единицах");
   for(int i=0;i<(guided()?STEPS.length:1);i++)b.append("\n").append(i+1).append(". ").append(counts[i]==0?"—":String.format(Locale.ROOT,"%.2f",sums[i]/(double)counts[i])).append(" • n=").append(counts[i]);
   return b.toString();
  }
  static int mcdQuantity(String line){
-  String hex=line.toUpperCase(Locale.ROOT).replaceAll("\\s+","");
+  // KWP monitoring can append an ELM status to a complete MCD frame.
+  // Preserve the raw capture and still require exact size, prefix and checksum.
+  String payload=line.trim().toUpperCase(Locale.ROOT);
+  if(payload.endsWith("<DATA ERROR"))payload=payload.substring(0,payload.length()-"<DATA ERROR".length());
+  String hex=payload.replaceAll("\\s+","");
   if(!hex.matches("01[0-9A-F]{28}"))return -1;
   int sum=0;for(int i=0;i<28;i+=2)sum+=Integer.parseInt(hex.substring(i,i+2),16);
   if((sum&255)!=Integer.parseInt(hex.substring(28,30),16))return -1;

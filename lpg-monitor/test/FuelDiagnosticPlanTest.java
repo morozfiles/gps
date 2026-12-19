@@ -44,6 +44,21 @@ public final class FuelDiagnosticPlanTest{
  }
  static void testMcd(){
   {
+   String row="01 40 37 1A 00 6B C1 C4 00 8C 00 00 00 00 0E <DATA ERROR";
+   check(FuelDiagnosticPlan.mcdQuantity(row)==107);
+   check(FuelDiagnosticPlan.mcdQuantity(row.replace("0E","0F"))==-1);
+   check(FuelDiagnosticPlan.mcdQuantity(row.replace("0E ",""))==-1);
+   check(FuelDiagnosticPlan.mcdQuantity(row+" 00")==-1);
+   FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD_RUN);
+   p.beginCapture();
+   StringBuilder b=new StringBuilder(row.substring(0,49));
+   p.sample(b,100,"STAG no fresh sample");
+   b.append(row.substring(49)).append("\r");
+   p.sample(b,200,"STAG age=123ms");
+   check(p.remaining(200,0)==120000&&p.report().contains("q=107")&&p.summary().contains("STAG: 1"));
+
+  }
+  {
    FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD_RUN);
    check(p.mcd()&&p.guided()&&"ATZ".equals(p.command()));
    p.beginCapture();
