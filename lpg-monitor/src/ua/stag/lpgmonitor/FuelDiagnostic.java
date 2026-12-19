@@ -56,7 +56,7 @@ final class FuelDiagnostic {
    CountDownLatch opened=new CountDownLatch(1);
    h.post(()->{try{direct[0]=new DirectObd(ctx,new Handler(Looper.myLooper()));direct[0].startDiagnostic(mac,transport,plan);}finally{opened.countDown();}});
    if(!opened.await(5,TimeUnit.SECONDS))throw new IOException("Не удалось запустить Vgate");
-   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:plan.mcd()?90000:plan.actuator()?1800000:plan.isc()?720000:540000),nextCheck=0;
+   long deadline=SystemClock.elapsedRealtime()+(searchMode==null?240000:plan.mcd()?150000:plan.actuator()?1800000:plan.isc()?720000:540000),nextCheck=0;
    while(!cancelled&&SystemClock.elapsedRealtime()<deadline){
     final String[] state={""};final boolean[] closed={false};final IscActuatorPlan.Snapshot[] isc={null};CountDownLatch snapshot=new CountDownLatch(1);
     h.post(()->{try{state[0]=direct[0].state();closed[0]=direct[0].isClosed();if(plan.actuator())isc[0]=plan.iscSnapshot(SystemClock.elapsedRealtime());}finally{snapshot.countDown();}});

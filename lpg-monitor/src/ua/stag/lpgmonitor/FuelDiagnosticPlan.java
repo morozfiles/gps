@@ -31,9 +31,8 @@ final class FuelDiagnosticPlan {
   if(isc!=null||actuator!=null)return;
   if(mode==null){setupObd();return;}
   if(MCD.equals(mode)){
-   report.append("MCD broadcast experiment: ROM 88460011; slow init address 0x10 (hypothesis), ISO 9141-2, passive monitor 20 s. No ECU write, no actuator test. Raw frames retained; quantity scale unverified.\n");
-   Collections.addAll(queue,"ATZ","ATE0","ATL0","ATS1","ATH1","ATSP3","ATAL","ATKW0","ATIIA10","ATSI","ATKW","ATMA","ATPC");
-   stage="MCD: инициализация 0x10";return;
+   report.append("MCD broadcast experiment: ROM 88460011; slow init 0x10; suspected 15625 baud (BRR 0x1F vs ISO 9141 0x2F). ISO 9141-2 then KWP slow init if no confirmed frames. Passive monitor 20 s per attempt, ATBD/ATKW retained (not proof of wire data). No ECU write, no actuator test. Quantity scale and original 88460009 compatibility unverified.\n");
+   setupMcd(3);return;
   }
   if(!ENGINE_OFF.equals(mode)&&!PETROL_IDLE.equals(mode)&&!PETROL_LOAD.equals(mode)&&!PETROL_CANDIDATES.equals(mode)&&!FACTORY_PULSE.equals(mode))throw new IllegalArgumentException("search mode");
   report.append("FACTORY FUEL SEARCH: ").append(mode).append("\nOnly ISO9141-2 mode A0 table reads 01..BF; no raw MUT commands, actuator tests, writes or DTC clear.\nTimed passes; periodic reference RPM, injection pulse and vehicle speed. Unknown byte meanings are not asserted.\n");
@@ -49,9 +48,15 @@ final class FuelDiagnosticPlan {
   if((sum&255)!=Integer.parseInt(hex.substring(28,30),16))return -1;
   return Integer.parseInt(hex.substring(8,12),16);
  }
- private int mcdFrames;private boolean mcdInitFailed;
+ private int mcdFrames,mcdProtocol;private boolean mcdInitFailed;
+ private void setupMcd(int protocol){
+  mcdProtocol=protocol;mcdInitFailed=false;failure="";queue.clear();
+  Collections.addAll(queue,"ATZ","ATE0","ATL0","ATS1","ATH1","ATSP"+protocol,"ATAL","ATKW0","ATIB15","ATIIA10","ATSI","ATBD","ATKW","ATMA","ATBD","ATPC","ATZ");
+  stage="MCD: 15625 бод / "+(protocol==3?"ISO 9141-2":"KWP 5-baud")+" / адрес 0x10";
+  report.append("MCD_ATTEMPT protocol=").append(protocol).append(" baud=15625\n");
+ }
  private void acceptMcd(String cmd,String raw,long elapsed,String stag){
-  report.append(elapsed).append(" MCD ").append(cmd).append(" =>\n").append(raw).append("\n| ").append(stag).append('\n');
+  report.append(elapsed).append(" MCD SP").append(mcdProtocol).append(" ").append(cmd).append(" =>\n").append(raw).append("\n| ").append(stag).append('\n');
   if("ATMA".equals(cmd)){
    for(String line:raw.split("[\\r\\n]+")){
     int q=mcdQuantity(line);
@@ -71,14 +76,20 @@ final class FuelDiagnosticPlan {
   // ECU sent keys. Attempt passive capture anyway, not another ECU request.
   if("ATSI".equals(cmd)&&(!upper.contains("OK")||upper.contains("ERROR"))){
    mcdInitFailed=true;report.append("MCD_INIT_UNCONFIRMED; continuing informational query and passive monitoring\n");
-   stage="MCD: инициализация не подтверждена, попытка пассивного приёма";return;
+   stage="MCD: SP"+mcdProtocol+" инициализация не подтверждена, пассивный приём";return;
   }
-  // ATKW is an informational query only; clones may not support it.
-  if(!cmd.equals("ATZ")&&!cmd.equals("ATKW")&&!cmd.equals("ATPC")&&(!upper.contains("OK")||upper.contains("ERROR"))){
+  // ATKW and ATBD are informational queries only; clones may not support them.
+  // A buffer dump can be stale or truncated and is not a confirmed MCD frame.
+  if(!cmd.equals("ATZ")&&!cmd.equals("ATKW")&&!cmd.equals("ATBD")&&!cmd.equals("ATPC")&&(!upper.contains("OK")||upper.contains("ERROR"))){
    stopSearch("Команда "+cmd+" не подтверждена; журнал сохранён");return;
   }
-  if("ATSI".equals(cmd))stage="MCD: пассивный приём (20 секунд)";
-  if(queue.isEmpty())done=true;
+  if("ATSI".equals(cmd))stage="MCD: 15625 бод / SP"+mcdProtocol+" / пассивный приём (20 секунд)";
+  if(queue.isEmpty()){
+   if(mcdFrames==0&&mcdProtocol==3){
+    report.append("MCD_FALLBACK: no validated frames in ISO 9141-2; try KWP slow init\n");
+    setupMcd(4);
+   }else done=true;
+  }
  }
  private void setupSearchHandshake(){
   queue.clear();searchHandshakeReplies=0;searchRpmConfirmed=false;obdFound=false;prevIpwHigh=-1;

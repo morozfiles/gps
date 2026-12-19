@@ -47,20 +47,26 @@ public final class FuelDiagnosticPlanTest{
   check(FuelDiagnosticPlan.mcdQuantity(frame)==279);
   check(FuelDiagnosticPlan.mcdQuantity(frame.replace("19","18"))==-1);
   check(FuelDiagnosticPlan.mcdQuantity("01 00")==-1);
-  for(int scenario=0;scenario<6;scenario++){
-   FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD);int steps=0;boolean monitored=false;
-   while(p.command()!=null&&steps++<30){
-    String c=p.command();check(c.startsWith("AT"));monitored|=c.equals("ATMA");
-    String raw=c.equals("ATMA")?((scenario==0||scenario==5)?frame+"\r"+frame:scenario==3?frame+"\nMONITOR_STOP_TIMEOUT":"NO DATA"):"OK";
-    if(scenario==1&&c.equals("ATIIA10"))raw="?";
-    if(scenario>=4&&c.equals("ATSI"))raw="BUS INIT: ...ERROR";
+  for(int scenario=0;scenario<8;scenario++){
+   FuelDiagnosticPlan p=new FuelDiagnosticPlan(FuelDiagnosticPlan.MCD);int steps=0,monitored=0,baud=0,dumps=0;boolean fallback=false;
+   while(p.command()!=null&&steps++<50){
+    String c=p.command();check(c.startsWith("AT"));if(c.equals("ATMA"))monitored++;
+    if(c.equals("ATIB15"))baud++;if(c.equals("ATBD"))dumps++;
+    if(c.equals("ATSP4"))fallback=true;
+    boolean valid=scenario==0||scenario==5||(scenario==6&&fallback);
+    String raw=c.equals("ATMA")?(valid?frame+"\r"+frame:scenario==3?frame+"\nMONITOR_STOP_TIMEOUT":"NO DATA"):"OK";
+    if(scenario==1&&c.equals("ATIIA10")||scenario==7&&c.equals("ATIB15"))raw="?";
+    if(scenario==4||scenario==5)if(c.equals("ATSI"))raw="BUS INIT: ...ERROR";
     p.accept(c,raw,steps*1000,"STAG test");
    }
-   check(p.done()&&steps<30);
-   check(monitored==(scenario!=1));
-   check(p.failure().isEmpty()==(scenario==0||scenario==5));
-   if(scenario>=4)check(p.report().contains("MCD_INIT_UNCONFIRMED"));
-   if(scenario==0||scenario==5)check(p.report().contains("MCD valid frames=2"));
+   check(p.done()&&steps<50);
+   check(fallback==(scenario==2||scenario==4||scenario==6));
+   check(baud==(fallback?2:1));
+   check(monitored==(fallback?2:scenario==1||scenario==7?0:1));
+   check(dumps>=monitored);
+   check(p.failure().isEmpty()==(scenario==0||scenario==5||scenario==6));
+   if(scenario==4||scenario==5)check(p.report().contains("MCD_INIT_UNCONFIRMED"));
+   if(scenario==0||scenario==5||scenario==6)check(p.report().contains("MCD valid frames=2"));
    if(scenario==3)check(p.report().contains("MCD valid frames=1"));
   }
  }
